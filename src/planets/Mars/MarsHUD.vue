@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onUnmounted, computed, watch } from 'vue';
 import LanguagePanel from '../../components/LanguagePanel.vue'
+import { createMinimapTrailCache, strokeMinimapTrail } from './MarsMinimapTrail.js'
 
 const props = defineProps({
   isVisible: Boolean,
@@ -170,6 +171,7 @@ const handleWheel = (e) => {
 
 // Cache canvas context at component level to avoid redundant lookups in the 60fps loop
 let cachedCtx = null;
+const getTrail = createMinimapTrailCache()
 watch(canvasRef, () => { cachedCtx = null; if (canvasRef.value) drawMap(true) }, { flush: 'post' })
 
 // Performance Optimization: Track last state to skip redundant draws when stationary
@@ -179,7 +181,7 @@ const lastState = {
   yaw: 0,
   zoom: 1,
   expanded: false,
-  pathLen: 0
+  trail: null
 }
 
 const drawMap = (force = false) => {
@@ -188,8 +190,6 @@ const drawMap = (force = false) => {
   if (!cachedCtx) cachedCtx = canvas.getContext('2d', { alpha: true });
   const ctx = cachedCtx;
 
-  // Performance Optimization: Pre-capture Vue computed property values once at function entry
-  // to eliminate redundant Proxy getter evaluations throughout the 60fps render loop.
   const tgt = target.value
   const tgtLabel = targetLabel.value
   const lbls = labels.value
@@ -197,24 +197,25 @@ const drawMap = (force = false) => {
   const expanded = isExpanded.value;
   const size = expanded ? EXPANDED_MAP_SIZE : MAP_SIZE
   const zoom = zoomLevel.value
-  const path = props.explorationPath
+  const trail = getTrail(props.explorationPath, expanded, zoom)
   const px = (props.playerPos?.x ?? 0) + (expanded ? mapOffset.x : 0)
   const pz = (props.playerPos?.z ?? 0) + (expanded ? mapOffset.z : 0)
   const pyaw = props.playerYaw
   const lx = props.landerPos?.x ?? 0
   const lz = props.landerPos?.z ?? 0
 
-  // Dirty check: Only redraw if state changed or forced (e.g. resize)
+  // Compare movement to the last painted frame so small changes accumulate.
   if (!force &&
       lastState.targetX === tgt.x &&
       lastState.targetZ === tgt.z &&
       lastState.targetLabel === tgtLabel &&
-      lastState.px === px &&
-      lastState.pz === pz &&
-      lastState.yaw === pyaw &&
+      lastState.labels === lbls &&
+      Math.abs(lastState.px - px) < 0.05 &&
+      Math.abs(lastState.pz - pz) < 0.05 &&
+      Math.abs(lastState.yaw - pyaw) < 0.005 &&
       lastState.zoom === zoom &&
       lastState.expanded === expanded &&
-      lastState.pathLen === path.length) {
+      lastState.trail === trail) {
     return
   }
 
@@ -222,12 +223,13 @@ const drawMap = (force = false) => {
   lastState.targetX = tgt.x
   lastState.targetZ = tgt.z
   lastState.targetLabel = tgtLabel
+  lastState.labels = lbls
   lastState.px = px
   lastState.pz = pz
   lastState.yaw = pyaw
   lastState.zoom = zoom
   lastState.expanded = expanded
-  lastState.pathLen = path.length
+  lastState.trail = trail
 
   // Ensure canvas dimensions match the internal size (Fixes rectangle bug on first load)
   if (canvas.width !== size || canvas.height !== size) {
@@ -264,38 +266,7 @@ const drawMap = (force = false) => {
   const centerX = size / 2
   const centerY = size / 2
 
-  // Draw Path
-  if (path.length > 0) {
-    ctx.beginPath()
-    ctx.strokeStyle = 'rgba(255, 200, 0, 0.6)'
-    ctx.setLineDash([5, 5])
-    ctx.lineWidth = 2
-
-    const startIdx = expanded ? 0 : Math.max(0, path.length - 50)
-    const count = path.length - startIdx
-    // Performance Optimization: Downsample dense exploration path points when point count exceeds 300.
-    // Computing a stride step reduces 2D canvas lineTo() drawing operations by up to 90% during
-    // extended exploration sessions without sacrificing visual path continuity.
-    const step = count > 300 ? Math.ceil(count / 300) : 1
-
-    let moved = false
-    for (let i = startIdx; i < path.length; i += step) {
-      const p = path[i]
-      const mx = centerX + (p.x - px) * zoom
-      const my = centerY + (p.z - pz) * zoom
-      if (!moved) { ctx.moveTo(mx, my); moved = true }
-      else ctx.lineTo(mx, my)
-    }
-    // Always connect the final recorded point to maintain exact path continuity
-    if (step > 1 && (path.length - 1 - startIdx) % step !== 0) {
-      const lastP = path[path.length - 1]
-      const mx = centerX + (lastP.x - px) * zoom
-      const my = centerY + (lastP.z - pz) * zoom
-      ctx.lineTo(mx, my)
-    }
-    ctx.stroke()
-    ctx.setLineDash([])
-  }
+  strokeMinimapTrail(ctx, trail, centerX, centerY, px, pz)
 
   // Draw Start (Lander) - inline worldToMap logic
   const startPosMX = centerX + (lx - px) * zoom
