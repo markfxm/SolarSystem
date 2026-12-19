@@ -7,6 +7,8 @@ const props = defineProps({
   isVisible: Boolean,
   vehicle: { type: Object, default: () => ({ mode: 'ON_FOOT', speed: 0, canEnter: false }) },
   controlMode: { type: String, default: 'ui' },
+  crawlerNotice: { type: String, default: '' },
+  combat: { type: Object, default: () => ({}) },
   baseMarker: { type: Object, default: () => ({ visible: false }) },
   mission: { type: Object, default: () => ({ stage: 'approach', progress: 0 }) },
   signalPos: { type: Object, default: () => ({ x: 80, z: -180 }) },
@@ -32,20 +34,27 @@ const props = defineProps({
 
 import { t } from '../../utils/i18n'
 
-const emit = defineEmits(['exit', 'clear-path', 'continue', 'open-ui'])
+const emit = defineEmits(['exit', 'clear-path', 'continue', 'open-ui', 'respawn'])
 
 const isExpanded = ref(false)
 const miniMapVisible = ref(true)
-const hasSeenControls = ref(false)
-try { hasSeenControls.value = localStorage.getItem('hasSeenMarsControls') === 'true' } catch {}
+const choosingMode = ref(true)
+const selectedMode = ref('exploration')
+const survival = computed(() => selectedMode.value === 'survival')
+const rifle = computed(() => props.combat.weapon === 'rifle')
+const lifeTime = computed(() => {
+  const seconds = props.combat.seconds || 0
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':')
+})
 watch(() => props.controlMode, mode => {
   if (mode === 'explore') {
     isExpanded.value = false
-    hasSeenControls.value = true
-    try { localStorage.setItem('hasSeenMarsControls', 'true') } catch {}
+    choosingMode.value = false
   }
 })
 watch(() => props.isVisible, () => {
+  choosingMode.value = true
+  selectedMode.value = 'exploration'
   isExpanded.value = false
   miniMapVisible.value = true
   mapOffset.x = 0; mapOffset.z = 0
@@ -76,7 +85,7 @@ const targetDistance = computed(() => {
   return Math.round(Math.sqrt(dx * dx + dz * dz))
 })
 const handleMapKey = (event) => {
-  if (!props.isVisible || event.repeat || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+  if (!props.isVisible || choosingMode.value || props.combat.dead || event.repeat || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
   if (event.key.toLowerCase() === 'm') {
     if (isExpanded.value) toggleExpand()
     else miniMapVisible.value = !miniMapVisible.value
@@ -145,12 +154,11 @@ const labels = computed(() => ({
   west: t('mars.west'),
   east: t('mars.east'),
   location: t('mars.location'),
-  surface: t('mars.surface'),
   lat: t('mars.lat'),
   lon: t('mars.lon'),
   resetPath: t('mars.reset_path'),
   mapHintExpanded: t('mars.map_hint_expanded'),
-  mapHintCollapsed: t('mars.map_hint_collapsed')
+  mapHintCollapsed: t(survival.value && props.controlMode === 'explore' ? 'mars.map_hint_key' : 'mars.map_hint_collapsed')
 }))
 
 const MAP_SIZE = 220
@@ -364,20 +372,69 @@ onUnmounted(() => {
 <template>
   <Transition name="fade">
     <div v-if="isVisible" class="planet-surface-hud">
+      <div v-if="choosingMode" class="control-overlay">
+        <section class="control-panel" role="dialog" aria-modal="true" aria-labelledby="mars-mode-heading">
+          <h2 id="mars-mode-heading">{{ t('mars.choose_mode') }}</h2>
+          <div class="mode-options">
+            <label v-for="mode in ['exploration', 'survival']" :key="mode" class="mode-option" :class="mode">
+              <img :src="'/mars/' + mode + '.jpg'" alt="">
+              <span class="mode-name">
+                <input type="radio" name="mars-mode" :value="mode" v-model="selectedMode">
+                {{ t('mars.' + mode) }}
+              </span>
+              <span class="mode-description">{{ t('mars.' + mode + '_desc') }}</span>
+            </label>
+          </div>
+          <details>
+            <summary>{{ t('mars.control_help') }}</summary>
+            <p>{{ t('mars.control_details', { mouse: t(survival ? 'mars.mouse_locked' : 'mars.mouse_free') }) }}</p>
+            <p v-if="survival">{{ t('mars.survival_help') }}</p>
+          </details>
+          <details><summary>{{ t('mars.settings') }}</summary><LanguagePanel /></details>
+          <div class="action-row">
+            <button class="continue-button" @click="emit('continue', selectedMode)">{{ t(selectedMode === 'survival' ? 'mars.start_survival' : 'mars.start_exploring') }}</button>
+            <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
+          </div>
+        </section>
+      </div>
+      <div v-else-if="survival && combat.dead" class="control-overlay lost-overlay">
+        <section class="control-panel lost-panel" role="dialog" aria-modal="true" aria-labelledby="lost-title">
+          <h2 id="lost-title">{{ t('mars.lost') }}</h2>
+          <p>{{ t('mars.offline') }}</p>
+          <dl>
+            <div><dt>{{ t('mars.life_time') }}</dt><dd>{{ lifeTime }}</dd></div>
+            <div><dt>{{ t('mars.travelled') }}</dt><dd>{{ combat.metres }} m</dd></div>
+            <div><dt>{{ t('mars.kills') }}</dt><dd>{{ combat.kills }}</dd></div>
+          </dl>
+          <div class="action-row">
+            <button class="continue-button" @click="emit('respawn')">{{ t('mars.respawn') }}</button>
+            <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
+          </div>
+        </section>
+      </div>
+      <template v-else>
+      <div v-if="survival" class="damage-vignette" :style="{ opacity: combat.damageFlash }"></div>
       <!-- Location Drawer Overlay (Positioned below Zodiac button) -->
       <div class="location-drawer-container">
-        <div class="location-panel">
-          <div class="label">{{ labels.location }}</div>
-          <div class="value">{{ planetName }} {{ labels.surface }}</div>
-          <div class="coords">
+        <div class="location-panel" :class="{ 'survival-panel': survival }">
+          <div v-if="!survival" class="label">{{ labels.location }}</div>
+          <div class="value">{{ planetName }} · {{ t('mars.' + selectedMode) }}</div>
+          <div v-if="survival" class="vitals" :class="{ critical: combat.health < 25 }">
+            <div class="hp"><span>{{ t('mars.health') }}</span><progress :value="combat.health" max="100" /><b>{{ combat.health }}</b></div>
+            <div class="armor"><span>{{ t('mars.armor') }}</span><progress :value="combat.armor" max="50" /><b>{{ combat.armor }}</b></div>
+            <div><span>O₂</span><progress value="98" max="100" /><b>98%</b></div>
+            <strong v-if="combat.health < 25">{{ t('mars.critical') }}</strong>
+            <strong v-else-if="!combat.armor">{{ t('mars.armor_lost') }}</strong>
+          </div>
+          <div v-else class="coords">
             {{ labels.lat }}: {{ currentLat }} | {{ labels.lon }}: {{ currentLon }}
           </div>
 
           <section class="mission-section">
             <div class="label">{{ t('mars.mission_number', { number: mission.number }) }}</div>
             <h2>{{ objective }}</h2>
-            <p>{{ t('mars.mission_desc') }}</p>
-            <div class="mission-status" role="status" aria-live="polite">
+            <p v-if="!survival">{{ t('mars.mission_desc') }}</p>
+            <div v-if="!survival" class="mission-status" role="status" aria-live="polite">
               <div :class="{ active: mission.stage === 'approach' }" :aria-current="mission.stage === 'approach' ? 'step' : undefined">{{ mission.stage === 'approach' ? '○' : '✓' }} {{ t('mars.reach_target', { signal: signalLabel }) }}</div>
               <div :class="{ active: ['ready', 'scanning'].includes(mission.stage) }" :aria-current="['ready', 'scanning'].includes(mission.stage) ? 'step' : undefined">{{ mission.discovered ? '✓' : '○' }} {{ scanPrompt }}</div>
               <div :class="{ active: mission.stage === 'return' }" :aria-current="mission.stage === 'return' ? 'step' : undefined">{{ ['upload', 'complete'].includes(mission.stage) ? '✓' : '○' }} {{ t('mars.return_base') }}</div>
@@ -385,7 +442,7 @@ onUnmounted(() => {
               <p v-if="mission.discovered">{{ t(mission.discoveryKey) }}</p>
             </div>
           </section>
-          <section class="suit-section">
+          <section v-if="!survival" class="suit-section">
             <div class="label">{{ t('mars.suit_status') }}</div>
             <div class="telemetry"><span>O₂</span><span>98%<meter min="0" max="100" value="98" /></span></div>
             <div class="telemetry"><span>{{ t('mars.pressure') }}</span><span>0.98 atm<meter min="0" max="1" value="0.98" /></span></div>
@@ -431,7 +488,31 @@ onUnmounted(() => {
       <div v-if="baseMarker.visible && returning" class="base-world-marker" :style="{ left: baseMarker.x + '%', top: baseMarker.y + '%' }">
         ◉ {{ t('mars.base_terminal') }}<small>{{ targetDistance }} m</small>
       </div>
-      <div v-if="controlMode === 'explore'" class="crosshair" aria-hidden="true">·</div>
+      <div v-if="controlMode === 'explore'" class="crosshair" :class="{ 'rifle-sight': survival && rifle, 'shot-hit': survival && combat.hitMarker > 0 }" aria-hidden="true">·</div>
+      <template v-if="survival && vehicle.mode === 'ON_FOOT' && controlMode === 'explore'">
+        <section v-if="combat.scan" class="bio-readout">
+          <strong>{{ t('mars.crawler') }}</strong>
+          <span>{{ t('mars.threat') }}</span>
+          <div>{{ t('mars.health') }} <b>{{ combat.scanHealth }} / 120</b></div>
+          <div>{{ t('mars.behavior') }} <b>{{ t('mars.stages.' + combat.scan) }}</b></div>
+          <div>{{ t('mars.range') }} <b>{{ combat.scanDistance }} m</b></div>
+        </section>
+        <section class="equipment">
+          <div v-if="rifle" class="ammo" :class="{ depleted: !combat.ammo }">
+            <strong>{{ combat.ammo }}</strong> / {{ combat.reserve }}
+            <span>AURORA PR-7</span>
+          </div>
+          <progress v-if="combat.reload" :value="1.8 - combat.reload" max="1.8" :aria-label="t('mars.reload')" />
+          <div class="tool-keys">
+            <span :class="{ equipped: !rifle }"><kbd>1</kbd> {{ t('mars.scanner') }}</span>
+            <span :class="{ equipped: rifle }"><kbd>2</kbd> PR-7</span>
+          </div>
+          <div class="tool-hint">{{ t(combat.reload ? 'mars.reload' : rifle ? 'mars.gun_hint' : 'mars.scanner_hint') }}</div>
+        </section>
+      </template>
+      <div v-if="crawlerNotice && controlMode === 'explore'" class="crawler-alert" role="alert">
+        {{ t('mars.' + crawlerNotice) }}
+      </div>
       <div class="expedition-actions">
         <div v-if="vehicle.mode === 'IN_VEHICLE'" class="scan-feedback" role="status">
           NOMAD · {{ Math.round(Math.abs(vehicle.speed) * 3.6) }} km/h · E · {{ t('mars.vehicle_exit') }}
@@ -443,31 +524,23 @@ onUnmounted(() => {
           <progress :value="mission.progress" max="1" :aria-label="objective"></progress>
         </div>
         <div v-else-if="['ready', 'upload'].includes(mission.stage) && controlMode === 'explore'" class="scan-button" :class="{ 'upload-button': mission.stage === 'upload' }">E · {{ interactionPrompt }}</div>
+        <template v-else-if="survival && controlMode === 'explore'">
+          <div v-if="combat.notice" class="scan-feedback" role="status">{{ t('mars.' + combat.notice) }}</div>
+          <div v-else-if="combat.canSupply" class="scan-button">E · {{ t('mars.resupply') }}</div>
+          <div v-else-if="rifle && !combat.ammo && !combat.reload" class="scan-button">{{ t(combat.reserve ? 'mars.reload_hint' : 'mars.empty_cells') }}</div>
+        </template>
         <div v-if="showCompletionNotice" class="scan-feedback" role="status">{{ t('mars.data_uploaded') }}</div>
-        <div v-if="!isExpanded && controlMode === 'explore'" class="control-hint">{{ t('mars.controls') }}</div>
+        <div v-if="!isExpanded && controlMode === 'explore'" class="control-hint" :class="{ 'survival-hint': survival }">{{ t('mars.controls') }}</div>
       </div>
       <section v-if="controlMode === 'paused'" class="pause-bar" :aria-label="t('mars.pause_title')">
         <span role="status">{{ t('mars.pause_title') }}</span>
         <div class="action-row">
           <button class="continue-button" @click="emit('continue')">{{ t('mars.continue') }}</button>
+          <button @click="choosingMode = true">{{ t('mars.switch_mode') }}</button>
           <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
         </div>
       </section>
-      <div v-if="controlMode === 'ui' && !isExpanded" class="control-overlay">
-        <section class="control-panel" role="dialog" aria-modal="true" :aria-label="t('mars.surface')">
-          <h2>{{ t('mars.surface') }}</h2>
-          <p v-if="!hasSeenControls">{{ t('mars.onboarding') }}</p>
-          <details :open="!hasSeenControls">
-            <summary>{{ t('mars.control_help') }}</summary>
-            <p>{{ t('mars.control_details') }}</p>
-          </details>
-          <details><summary>{{ t('mars.settings') }}</summary><LanguagePanel /></details>
-          <div class="action-row">
-            <button class="continue-button" @click="emit('continue')">{{ t(hasSeenControls ? 'mars.continue' : 'mars.start_exploring') }}</button>
-            <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
-          </div>
-        </section>
-      </div>
+      </template>
       <!-- Scanline / Sci-fi Overlay Effect -->
       <div class="scanlines"></div>
       <div class="vignette"></div>
@@ -688,8 +761,87 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid #a9e4ff; 
 .mission-status p { font-size: 12px; margin: 8px 0 0; }
 .scan-feedback, .scan-button { color: #b9eeff; background: #091a29e8; border: 1px solid #68ccff; border-radius: 8px; padding: 10px 18px; margin-bottom: 10px; }
 .scan-feedback progress { display: block; width: 100%; height: 5px; margin-top: 8px; accent-color: #68ccff; }
-.control-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #09121b99; pointer-events: auto; }
-.control-panel { width: min(440px, 90vw); max-height: 85vh; overflow-y: auto; box-sizing: border-box; padding: 28px; border: 1px solid #8196a9; border-radius: 16px; background: #172332f5; }
+.control-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #10151c80; backdrop-filter: blur(5px); pointer-events: auto; }
+.control-panel { width: min(744px, 94vw); max-height: 92vh; overflow-y: auto; box-sizing: border-box; padding: clamp(18px, 3vw, 32px); border: 1px solid #acbccc55; border-radius: 16px; background: #101920f7; box-shadow: 0 22px 80px #0006; }
+.control-panel h2 { margin: 0 0 22px; font-size: clamp(20px, 3vw, 27px); letter-spacing: -.02em; font-weight: 600; }
+.mode-options { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 22px; }
+.mode-option { --accent: #97dafe; display: flex; flex-direction: column; cursor: pointer; border: 1px solid #48555f; background: #192630; border-radius: 10px; overflow: hidden; }
+.mode-option.survival { --accent: #ffa46e; }
+.mode-option:hover, .mode-option:has(:checked) { border-color: var(--accent); }
+.mode-option:has(:checked) { box-shadow: 0 0 0 1px var(--accent); }
+.mode-option:focus-within { outline: 2px solid white; outline-offset: 4px; }
+.mode-option img { width: 100%; aspect-ratio: 2.05; object-fit: cover; }
+.mode-name { display: flex; gap: 10px; align-items: center; font-size: 18px; font-weight: 600; padding: 16px 16px 7px; }
+.mode-name input { margin: 0; accent-color: var(--accent); width: 17px; height: 17px; cursor: pointer; }
+.mode-description { text-wrap: pretty; padding: 0 16px 17px; font-size: 13px; color: #c1cfd8; line-height: 1.55; }
+.crawler-alert { position: absolute; top: 16%; left: 50%; transform: translateX(-50%); padding: 10px 16px; background: #28170deb; border: 1px solid #f79352; color: #ffcb98; border-radius: 8px; text-align: center; }
+.survival-panel { background: #101921e8; border-color: #ff995c; font-variant-numeric: tabular-nums; }
+.survival-panel .value { margin: 0 0 18px; font-size: 16px; }
+.survival-panel .mission-section, .survival-panel .target-distance { margin-top: 14px; padding-top: 12px; }
+.vitals > div { display: grid; grid-template-columns: 52px 1fr 38px; align-items: center; font-size: 12px; padding: 5px 0; }
+.vitals b { text-align: right; }
+.vitals progress, .equipment progress { appearance: none; width: 100%; height: 6px; border: none; border-radius: 2px; overflow: hidden; background: #364452; color: #cfdae3; }
+progress::-webkit-progress-bar { background: #364452; }
+progress::-webkit-progress-value { background: currentColor; }
+progress::-moz-progress-bar { background: currentColor; }
+.vitals .hp progress { color: #8de3b1; }
+.vitals .armor progress, .equipment progress { color: #67d5ff; }
+.vitals strong { display: block; color: #ffac7b; margin-top: 4px; font-size: 13px; }
+.vitals.critical .hp, .vitals.critical .hp progress, .vitals.critical strong { color: #ff7062; animation: distress .85s ease-in-out infinite alternate; }
+@keyframes distress { to { opacity: .56; } }
+.damage-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse, transparent 38%, #d7180bc9 100%); }
+.rifle-sight::before {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 4px; height: 4px; border-radius: 50%; background: #a6faff; box-shadow: 0 0 3px #091e25;
+}
+.shot-hit { color: #ffab5d; border-color: currentColor; }
+.shot-hit::after { content: '×'; position: absolute; inset: 0; font-size: 28px; line-height: 32px; text-shadow: 0 1px 3px #321; }
+.equipment, .bio-readout {
+  position: absolute; background: #0d1a23e8; border: 1px solid #a2c7dd55; border-radius: 10px;
+  padding: 14px 18px; font-size: 13px; color: #c0d6e4; font-variant-numeric: tabular-nums; pointer-events: auto;
+}
+.equipment { bottom: 24px; right: 24px; min-width: 200px; }
+.ammo { display: flex; align-items: baseline; gap: 6px; font: 16px monospace; padding-bottom: 10px; }
+.ammo strong { font-size: 32px; color: white; }
+.ammo span { margin-left: auto; font-size: 12px; letter-spacing: 1px; }
+.ammo.depleted strong { color: #ff9d69; }
+.tool-keys { display: flex; gap: 20px; color: #afbbc1; }
+.tool-keys .equipped { color: #8ae5ff; }
+.tool-keys kbd { padding: 1px 5px; border: 1px solid currentColor; border-radius: 4px; }
+.tool-hint { margin-top: 10px; font-size: 11px; }
+.equipment progress { display: block; margin-bottom: 12px; }
+.bio-readout { top: 52%; left: calc(50% + 44px); width: 192px; border-left: 3px solid #73d4ff; }
+.bio-readout strong { display: block; font-size: 16px; color: #d7f6ff; margin-bottom: 4px; }
+.bio-readout span { color: #ffb484; }
+.bio-readout div { display: flex; justify-content: space-between; margin-top: 9px; }
+.crawler-alert, .scan-feedback, .scan-button, .control-hint, .base-world-marker { pointer-events: auto; }
+.survival-hint { max-width: 36vw; line-height: 1.6; }
+@media (max-width: 700px) {
+  .expedition-actions:has(.survival-hint) { bottom: 104px; }
+  .survival-panel { width: min(205px, 54vw); }
+  .survival-panel .value { white-space: normal; }
+  .vitals > div { grid-template-columns: 44px 1fr 34px; }
+}
+.lost-overlay { background: #210b09a8; }
+.lost-panel { width: min(460px, 94vw); border-top: 3px solid #fc7859; }
+.lost-panel h2 { color: #ffac90; margin: 0; text-transform: uppercase; }
+.lost-panel dl { border-block: 1px solid #ffffff30; padding-block: 12px; }
+.lost-panel dl div { display: flex; justify-content: space-between; padding: 6px 0; font-size: 14px; }
+.lost-panel dd { font-family: monospace; color: #92e2ff; }
+@media (max-width: 920px) {
+  .survival-hint { display: none; }
+  .equipment { right: 10px; bottom: 10px; padding: 10px; min-width: 0; }
+  .tool-hint { display: none; }
+  .bio-readout { left: 50%; top: 55%; transform: translateX(-50%); width: 166px; padding: 10px; }
+}
+@media (max-width: 580px) {
+  .mode-options { grid-template-columns: 1fr; gap: 12px; }
+  .mode-option img { height: 94px; }
+  .mode-name { font-size: 16px; padding-top: 10px; }
+  .mode-description { font-size: 12px; padding-bottom: 12px; }
+  .pause-bar .action-row { flex-wrap: wrap; }
+  .crawler-alert { top: auto; bottom: 22%; width: 75%; }
+}
 .control-panel p { font-size: 13px; line-height: 1.8; white-space: pre-line; }
 .control-panel details { margin: 16px 0; }
 .control-panel summary { cursor: pointer; }
