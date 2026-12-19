@@ -2,7 +2,7 @@ import * as THREE from 'three'
 
 export const vehicleConfig = { interactionRadius: 4.5, maxForwardSpeed: 18, maxReverseSpeed: 6, acceleration: 4, braking: 8, drag: 2, steeringSpeed: 0.7, mouseSensitivity: 0.008, steeringDamping: 8, steeringReturn: 3, maxWheelAngle: 0.45 }
 
-export function createMarsVehicle(rover, camera, collision, getHeight, scanner) {
+export function createVehicle(rover, camera, collision, getHeight, scanner) {
   rover.userData.releaseStaticCollider?.()
   const state = { mode: 'ON_FOOT', speed: 0, canEnter: false, exitBlocked: false }
   const position = new THREE.Vector3(), candidate = new THREE.Vector3()

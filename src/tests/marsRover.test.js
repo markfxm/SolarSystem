@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { OBB } from 'three/examples/jsm/math/OBB.js'
-import { createMarsRover } from '../planets/Mars/MarsRover.js'
-import { createMarsExpedition } from '../planets/Mars/MarsExpedition.js'
-import { createPlayerCollision } from '../planets/Mars/PlayerCollision.js'
+import { createNomadRover } from '../game/vehicles/NomadRover.js'
+import { createMarsExpedition } from '../game/worlds/mars/Expedition.js'
+import { createPlayerCollision } from '../game/core/PlayerCollision.js'
 
 function withCanvas(run) {
   const previous = globalThis.document
@@ -34,7 +34,7 @@ function resourcesOf(root) {
 }
 
 test('rolling and steering keep instanced treads attached to all six wheel assemblies', () => withCanvas(() => {
-  const rover = createMarsRover()
+  const rover = createNomadRover()
   const wheels = rover.children.filter(object => object.name.startsWith('Wheel '))
   const treads = rover.getObjectByName('Rover / 336 staggered tread blocks')
   const originals = wheels.map((wheel, i) => {
@@ -56,7 +56,7 @@ test('rolling and steering keep instanced treads attached to all six wheel assem
 }))
 
 test('rover has six grounded wheel assemblies and bounded rendering cost', () => withCanvas(() => {
-  const rover = createMarsRover()
+  const rover = createNomadRover()
   try {
     assert.deepEqual(rover.position.toArray(), [0, 0, 0])
     assert.deepEqual(rover.scale.toArray(), [1, 1, 1])

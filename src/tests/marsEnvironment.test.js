@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createMarsExpedition } from '../planets/Mars/MarsExpedition.js'
-import { createMarsLandscape, createRockGeometry } from '../planets/Mars/MarsEnvironment.js'
+import { createMarsExpedition } from '../game/worlds/mars/Expedition.js'
+import { createRockGeometry } from '../game/graphics/SurfaceAssets.js'
+import { createMarsLandscape } from '../game/worlds/mars/Landscape.js'
 
 function withCanvas(run) {
   const previous = globalThis.document

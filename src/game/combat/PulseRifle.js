@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { makeSurfaceTexture } from './MarsEnvironment.js'
+import { makeSurfaceTexture } from '../graphics/SurfaceAssets.js'
 
 // PR-7 is a camera-space prop. The center ray, never the cosmetic barrel, determines a hit.
 export function createPulseRifle(camera) {

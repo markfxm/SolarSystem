@@ -1,5 +1,5 @@
 // Survival captures relative mouse input. Exploration keeps a free cursor.
-export function createMarsControls(element, onChange, doc = document, win = window) {
+export function createControls(element, onChange, doc = document, win = window) {
   let mode = 'ui'
   let capture = false
   let locked = false
@@ -39,9 +39,8 @@ export function createMarsControls(element, onChange, doc = document, win = wind
     capture = true
     // When capture is unavailable, CSS still hides the cursor and edge turning stays active.
     try {
-      element.requestPointerLock?.()?.then(() => {
-        if (!capture) release()
-      }).catch(() => {})
+      // Capture can succeed before the browser dispatches pointerlockchange.
+      element.requestPointerLock?.()?.then(lockChanged).catch(() => {})
     } catch { /* Some browsers reject the request synchronously. */ }
   }
   function visibilityChanged() { if (doc.hidden) pause() }

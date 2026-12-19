@@ -1,21 +1,21 @@
-const STORAGE_KEY = 'mars_exploration_path'
 const MAX_POINTS = 2048
 
 // Ground-plane sampling and persistence, independent of camera height and WebGL.
-export function createMarsExplorationPath(storage) {
+export function createExplorationPath(storage, worldId) {
+  const storageKey = `${worldId}_exploration_path`
   let points = [], lastPosition = null, saveTimeout = null, saveFailed = false
   function save() {
     saveTimeout = null
     if (saveFailed) return
     try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(points))
+      storage.setItem(storageKey, JSON.stringify(points))
     } catch (error) {
       saveFailed = true
       console.warn('Failed to save exploration path; keeping this session in memory', error)
     }
   }
   try {
-    const saved = storage.getItem(STORAGE_KEY)
+    const saved = storage.getItem(storageKey)
     if (saved) {
       const loaded = JSON.parse(saved)
       if (Array.isArray(loaded)) {
@@ -54,7 +54,7 @@ export function createMarsExplorationPath(storage) {
       saveTimeout = null
       saveFailed = false
       try {
-        storage.removeItem(STORAGE_KEY)
+        storage.removeItem(storageKey)
       } catch (error) {
         saveFailed = true
         console.warn('Failed to clear saved exploration path', error)

@@ -12,9 +12,9 @@
       <p class="poi-description">{{ description }}</p>
     </div>
 
-    <div v-if="poi.planetName === 'mars'" class="panel-footer">
+    <div v-if="canLand" class="panel-footer">
       <button class="land-btn" @click="$emit('land', poi)">
-        🚀 {{ t('mars.pois.land_here') }}
+        🚀 {{ t('game.land_here') }}
       </button>
     </div>
   </div>
@@ -25,6 +25,7 @@ import { computed } from 'vue';
 import { t } from '../utils/i18n';
 
 const props = defineProps({
+  canLand: Boolean,
   poi: {
     type: Object,
     required: true

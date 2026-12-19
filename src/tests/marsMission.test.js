@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMarsMission, createMarsMissionDefinitions } from '../planets/Mars/MarsMission.js'
+import { createMission } from '../game/core/Mission.js'
+import { createMarsMissionDefinitions } from '../game/worlds/mars/missions.js'
 const signals = [
   { id: 'signal01', position: { x: 26, z: -112 } },
   { id: 'signal02', position: { x: -65, z: -155 } },
@@ -9,7 +10,7 @@ const base = { x: -12, z: -17 }
 const definitions = () => createMarsMissionDefinitions(signals, base)
 
 test('both missions share reach, timed scan and explicit upload; the next target unlocks only after delivery', () => {
-  const defs = definitions(), mission = createMarsMission(defs)
+  const defs = definitions(), mission = createMission(defs)
   for (const [index, definition] of defs.entries()) {
     const target = definition.targets[0], player = target.position
     assert.equal(mission.state.missionId, definition.id)
@@ -55,7 +56,7 @@ test('both missions share reach, timed scan and explicit upload; the next target
 
 test('configured radius is checked again on E; leaving range resets scanning and retry starts fresh', () => {
   for (const definition of definitions()) {
-    const mission = createMarsMission([definition]), target = definition.targets[0]
+    const mission = createMission([definition]), target = definition.targets[0]
     const boundary = { x: target.position.x + target.radius, z: target.position.z }
     const outside = { ...boundary, x: boundary.x + 0.01 }
     mission.update(0, boundary, true)
@@ -84,7 +85,7 @@ test('a third mission works by configuration, including duration, prompt and exa
       onComplete(context) { index ? uploaded++ : scanned++; target.onComplete(context) },
     })),
   }
-  const mission = createMarsMission([third])
+  const mission = createMission([third])
   mission.update(0, third.targets[0].position, true)
   assert.equal(mission.state.activeTarget.prompt, 'custom-prompt')
   mission.interact(third.targets[0].position)
@@ -94,7 +95,7 @@ test('a third mission works by configuration, including duration, prompt and exa
   mission.update(0, base, true)
   mission.interact(base); mission.interact(base)
   assert.equal(uploaded, 1)
-  const fresh = createMarsMission(definitions())
+  const fresh = createMission(definitions())
   assert.equal(fresh.state.completedCount, 0)
   assert.equal(fresh.state.discovered, false)
   assert.deepEqual(fresh.state.unlockedTargetIds, ['signal01'])

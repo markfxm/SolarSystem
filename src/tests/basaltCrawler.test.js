@@ -1,15 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createBasaltCrawler } from '../planets/Mars/BasaltCrawler.js'
-import { createPlayerCollision } from '../planets/Mars/PlayerCollision.js'
+import { marsWorld } from '../game/worlds/mars/index.js'
+import { createBasaltCrawler } from '../game/worlds/mars/BasaltCrawler.js'
+import { createPlayerCollision } from '../game/core/PlayerCollision.js'
 
 function encounter(t) {
   const scene = new THREE.Scene()
   const stone = new THREE.MeshStandardMaterial()
   const damage = []
   const collision = createPlayerCollision()
-  const crawler = createBasaltCrawler(scene, 0, 0, stone, () => 0, collision, amount => damage.push(amount))
+  const crawler = createBasaltCrawler(scene, 0, 0, stone, () => 0, collision, amount => damage.push(amount), marsWorld.gravity)
   const player = new THREE.Vector3(0, 1.7, 7)
   const root = scene.getObjectByName('Basalt Crawler')
   function until(state, onFoot = true) {

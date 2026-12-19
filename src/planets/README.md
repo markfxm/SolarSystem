@@ -1,6 +1,6 @@
 # 行星模型 (Planet Models)
 
-这个文件夹包含了各个行星的类定义。所有行星都继承自 `BasePlanet` 类。
+这个文件夹包含了各个行星的类定义。所有行星都继承自 `BasePlanet` 类。地表游戏逻辑和各星球的着陆场景见 [行星地表游戏](../game/README.md)。
 
 ## 基础行星类 (BasePlanet)
 

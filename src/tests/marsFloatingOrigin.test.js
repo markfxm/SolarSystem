@@ -1,46 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createMarsSurface } from '../planets/Mars/MarsSurface.js'
-import { createPlayerCollision } from '../planets/Mars/PlayerCollision.js'
+import { createTestSurface } from './fixtures/surfaceGame.js'
+import { getGameWorld } from '../game/worlds/index.js'
+import { createPlayerCollision } from '../game/core/PlayerCollision.js'
 
-// Exercise the real surface, geometry, streaming, mission and collision code.
-// Only browser audio, texture IO and GPU environment-map generation are stubbed.
-function surfaceFixture(t, spawnX, spawnZ, element = new EventTarget()) {
-  const previous = Object.fromEntries(['document', 'window', 'localStorage'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
-  const context = new Proxy({}, {
-    get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
-    set: () => true,
-  })
-  const doc = Object.assign(new EventTarget(), {
-    createElement: () => ({ getContext: () => context }), hasFocus: () => true,
-    hidden: false,
-  })
-  globalThis.document = doc
-  globalThis.window = Object.assign(new EventTarget(), { innerWidth: 1000, innerHeight: 800 })
-  const saved = new Map()
-  globalThis.localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value), removeItem: key => saved.delete(key) }
-  const parameter = () => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {} })
-  const audioNode = () => ({ connect() {}, disconnect() {}, start() {}, stop() {}, gain: parameter(), frequency: parameter(), detune: parameter(), playbackRate: parameter() })
-  t.mock.method(THREE.AudioContext, 'getContext', () => ({
-    sampleRate: 10, currentTime: 0, destination: {},
-    listener: { setPosition() {}, setOrientation() {} },
-    createGain: audioNode, createBiquadFilter: audioNode, createOscillator: audioNode, createBufferSource: audioNode,
-    createBuffer: () => ({ getChannelData: () => new Float32Array(20) }), resume: () => Promise.resolve(),
-  }))
-  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', () => ({ texture: new THREE.Texture(), dispose() {} }))
-  t.mock.method(THREE.TextureLoader.prototype, 'load', () => new THREE.Texture())
-  const renderer = { domElement: element, compile() {}, capabilities: { getMaxAnisotropy: () => 1 } }
-  let surface
-  t.after(() => {
-    surface?.dispose()
-    for (const [key, descriptor] of Object.entries(previous)) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
-      else delete globalThis[key]
-    }
-  })
-  surface = createMarsSurface(renderer, { spawnX, spawnZ })
-  return surface
+function surfaceFixture(t, spawnX, spawnZ, element) {
+  return createTestSurface(t, getGameWorld('mars'), spawnX, spawnZ, element)
 }
 
 test('visible cursor turns on the canvas and edge turning stops over the HUD or on pause', t => {
@@ -114,7 +80,7 @@ test('walking past the solar array in survival leads to a warned attack', t => {
   const notices = new Set()
   for (let i = 0; i < 240; i++) {
     surface.update(1 / 60)
-    notices.add(surface.getCrawlerNotice())
+    notices.add(surface.getEnemyNotice())
   }
   assert.ok(notices.has('crawler_wake'))
   assert.ok(notices.has('crawler_dodge'))
@@ -132,14 +98,14 @@ test('only survival creates a crawler, retained on resume and rebuilt on telepor
   assert.ok(crawler)
   surface.camera.position.copy(crawler.position).add(new THREE.Vector3(0, 1.7, 4))
   surface.update(0.2)
-  assert.equal(surface.getCrawlerNotice(), 'crawler_wake')
+  assert.equal(surface.getEnemyNotice(), 'crawler_wake')
   surface.pause()
   surface.update(5)
   surface.resumeExploration()
   assert.equal(findCrawler(), crawler)
   surface.enterUi()
   for (let i = 0; i < 10; i++) surface.update(0.2)
-  assert.equal(surface.getCrawlerNotice(), 'crawler_wake')
+  assert.equal(surface.getEnemyNotice(), 'crawler_wake')
   surface.resumeExploration()
   const before = crawler.position.clone().add(originOf(surface))
   surface.camera.position.x += 2500
@@ -148,7 +114,7 @@ test('only survival creates a crawler, retained on resume and rebuilt on telepor
   surface.teleport(-9000000, 9000000)
   assert.equal(crawler.parent, null)
   assert.ok(findCrawler())
-  assert.equal(surface.getCrawlerNotice(), '')
+  assert.equal(surface.getEnemyNotice(), '')
   surface.pause()
   surface.resumeExploration('exploration')
   assert.equal(findCrawler(), undefined)

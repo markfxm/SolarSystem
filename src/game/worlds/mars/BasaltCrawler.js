@@ -1,6 +1,6 @@
 import * as THREE from 'three'
-import { createRockGeometry } from './MarsEnvironment.js'
-import { createMarsDebris } from './MarsDebris.js'
+import { createRockGeometry } from '../../graphics/SurfaceAssets.js'
+import { createDebris } from '../../combat/Debris.js'
 
 const { lerp, smoothstep } = THREE.MathUtils
 const up = new THREE.Vector3(0, 1, 0)
@@ -115,7 +115,7 @@ function buildCrawler(root, rockMaterial, getHeight) {
   }
 }
 
-export function createBasaltCrawler(scene, x, z, rockMaterial, getHeight, collision, onClaw = () => {}) {
+export function createBasaltCrawler(scene, x, z, rockMaterial, getHeight, collision, onClaw, gravity) {
   const root = new THREE.Group()
   root.name = 'Basalt Crawler'
   const home = new THREE.Vector3(x, getHeight(x, z), z)
@@ -249,7 +249,7 @@ export function createBasaltCrawler(scene, x, z, rockMaterial, getHeight, collis
       const center = root.position.clone()
       center.y += 0.19
       model.dispose()
-      debris = createMarsDebris(scene, center, rockMaterial, getHeight, true)
+      debris = createDebris(scene, center, rockMaterial, getHeight, gravity, true)
     },
     get notice() {
       if (state === 'waking') return 'crawler_wake'

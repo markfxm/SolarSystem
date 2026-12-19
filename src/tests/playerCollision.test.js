@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPlayerCollision } from '../planets/Mars/PlayerCollision.js'
+import { createPlayerCollision } from '../game/core/PlayerCollision.js'
 const ground = () => 0
 const box = (world, minX, maxX, minZ, maxZ, minY = 0, maxY = 3) => world.addBox({ x: minX, y: minY, z: minZ }, { x: maxX, y: maxY, z: maxZ })
 test('cylinder stops at a thin wall even for a large movement and slides along it', () => {

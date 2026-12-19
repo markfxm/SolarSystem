@@ -1,8 +1,8 @@
 import * as THREE from 'three'
-import { createRockGeometry } from './MarsEnvironment.js'
+import { createRockGeometry } from '../graphics/SurfaceAssets.js'
 
 // Positions are relative to the impact, so the entire burst can follow a rebased origin.
-export function createMarsDebris(scene, point, rockMaterial, ground, shatter = false) {
+export function createDebris(scene, point, rockMaterial, ground, gravity, shatter = false) {
   const count = shatter ? 20 : 7
   const group = new THREE.Group()
   group.name = shatter ? 'Basalt fragments' : 'Impact chips'
@@ -65,8 +65,8 @@ export function createMarsDebris(scene, point, rockMaterial, ground, shatter = f
         for (let t = start; t < age; t += 1 / 60) {
           const dt = Math.min(age - t, 1 / 60)
           p.addScaledVector(velocity, dt)
-          p.y -= 0.5 * 3.71 * dt * dt
-          velocity.y -= 3.71 * dt
+          p.y -= 0.5 * gravity * dt * dt
+          velocity.y -= gravity * dt
           body.rotation.x += dt * (4 + i * 0.2)
           body.rotation.z += dt * 5
           const floor = ground(group.position.x + p.x, group.position.z + p.z) - group.position.y + size * 0.45

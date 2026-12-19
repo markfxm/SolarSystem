@@ -1,5 +1,5 @@
 <template>
-  <div class="solar-system-root" :class="{ 'survival-active': marsControlMode === 'explore' && marsSurface?.getCombatState() }">
+  <div class="solar-system-root" :class="{ 'survival-active': game?.hud.controlMode === 'explore' && game.surface.getCombatState() }">
     <div ref="container" class="three-container"></div>
 
     <template v-if="!isLoading && viewMode === 'solar'">
@@ -31,7 +31,16 @@
       <aside v-if="activeOverlay === 'about' || activeOverlay === 'missions'" class="editorial-panel explorer-panel">
         <header><h2>{{ t('explorer.' + activeOverlay) }}</h2><button @click="closeOverlay">{{ t('explorer.close') }}</button></header>
         <template v-if="activeOverlay === 'about'"><p>{{ t('explorer.aboutCopy') }}</p><p class="muted">{{ t('explorer.scaleNote') }}</p></template>
-        <template v-else><p class="eyebrow">{{ t('planet.mars') }}</p><h3>{{ t('explorer.marsTitle') }}</h3><p>{{ t('explorer.marsCopy') }}</p><button class="journey-button" @click="onPlanetSelected('mars'); onShowInfo('mars')">{{ t('explorer.marsAction') }}</button></template>
+        <template v-else>
+          <section v-for="world in gameWorlds" :key="world.id">
+            <p class="eyebrow">{{ t('planet.' + world.id) }}</p>
+            <h3>{{ t(world.id + '.expedition_title') }}</h3>
+            <p>{{ t(world.id + '.expedition_intro') }}</p>
+            <button class="journey-button" @click="onPlanetSelected(world.id); onShowInfo(world.id)">
+              {{ t('game.explore_planet', { planet: t('planet.' + world.id) }) }}
+            </button>
+          </section>
+        </template>
       </aside>
       <article v-if="selectedBodyInfo && !infoPlanetId && !selectedPOI && !activeOverlay" class="selected-body-card">
         <div class="card-heading"><div><p class="eyebrow">{{ t('explorer.selected') }}</p><h2>{{ selectedBodyInfo.displayName }}</h2></div><button @click="onHomeClick">{{ t('control.home') }}</button></div>
@@ -61,12 +70,13 @@
         :poi="selectedPOI"
         :side="poiUI.side"
         @close="selectedPOI = null"
-        @land="onLandOnMars"
+        :can-land="!!getGameWorld(selectedPOI.planetName)"
+        @land="onLand($event.planetName, $event)"
         @drag-start="handlePoiDragStart"
       />
     </div>
 
-    <div v-if="viewMode === 'mars'" class="mars-language"><LanguagePanel /></div>
+    <div v-if="game" class="surface-language"><LanguagePanel /></div>
 
     <!-- Stellar Moment Modal -->
     <StellarMomentModal
@@ -86,11 +96,12 @@
       v-if="infoPlanetId"
       :planetName="infoPlanetId"
       @close="onInfoPanelClose"
-      @land="onLandOnMars"
+      :can-land="!!getGameWorld(infoPlanetId)"
+      @land="onLand(infoPlanetId)"
     />
 
     <!-- Cloud Transition Overlay -->
-    <div v-if="showCloudOverlay" class="cloud-overlay" :class="{ 'fade-in': cloudFadeIn }">
+    <div v-if="showCloudOverlay" class="cloud-overlay" :style="{ backgroundColor: landingWorld.skyColor }" :class="{ 'fade-in': cloudFadeIn }">
       <div class="cloud-content">
         <div class="entry-text">{{ enteringText }}</div>
       </div>
@@ -106,27 +117,14 @@
       @close="showTransitPanel = false"
     />
 
-    <MarsHUD
-      :isVisible="viewMode === 'mars'"
-      :controlMode="marsControlMode"
-      :crawlerNotice="marsCrawlerNotice"
-      :combat="marsCombat"
-      @respawn="marsSurface?.respawn()"
-      planetId="mars"
-      :planetName="t('planet.mars')"
-      :playerPos="marsPlayerPos"
-      :playerYaw="marsPlayerYaw"
-      :explorationPath="marsPath"
-      :landerPos="marsLanderPos"
-      :signalPos="marsSignalPos"
-      :mission="marsMission"
-      :vehicle="marsVehicle"
-      :baseMarker="marsBaseMarker"
-      @interact="marsSurface?.interact()"
-      @continue="marsSurface?.resumeExploration($event)"
-      @open-ui="marsSurface?.enterUi()"
+    <SurfaceHUD
+      v-if="game"
+      v-bind="game.hud"
+      @respawn="game.surface.respawn()"
+      @continue="game.surface.resumeExploration($event)"
+      @open-ui="game.surface.enterUi()"
       @exit="returnToOrbit"
-      @clear-path="onClearMarsPath"
+      @clear-path="game.surface.clearPath()"
     />
 
   </div>
@@ -141,7 +139,7 @@ import LanguagePanel from './LanguagePanel.vue'
 import TourPanel from './TourPanel.vue'
 import StellarMomentModal from './StellarMomentModal.vue'
 import TransitPanel from './TransitPanel.vue'
-import MarsHUD from '../planets/Mars/MarsHUD.vue'
+import SurfaceHUD from '../game/ui/SurfaceHUD.vue'
 import POIPanel from './POIPanel.vue'
 import { PLANET_DATA } from '../data/planetData'
 import { getHomeView } from '../three/homeView.js'
@@ -153,7 +151,8 @@ import { createEngine } from '../three/engine.js'
 import { createSolarSystem } from '../three/createSolarSystem.js'
 import { createTimeController } from '../three/timeController.js'
 import { createInteractions } from '../three/interactions.js'
-import { createMarsSurface } from '../planets/Mars/MarsSurface.js'
+import { gameWorlds, getGameWorld } from '../game/worlds/index.js'
+import { createGameView } from '../game/ui/createGameView.js'
 import { updatePOIVisibility, animatePOIs, refreshPOILabels } from '../utils/POI.js'
 import { AestheticSnapshotManager } from '../utils/AestheticSnapshot.js'
 import { AstrologyService, GEOCENTRIC_PLANETS, createAspectDirtyChecker } from '../utils/AstrologyService.js'
@@ -226,18 +225,8 @@ const poiUI = reactive({
   panelY: 0,
   initialSide: 'right'
 })
-// Optimization: Use reactive for position to avoid 60 object allocations per second
-const marsPlayerPos = reactive({ x: 0, y: 0, z: 0 })
-const marsPlayerYaw = ref(0)
-const marsBaseMarker = reactive({ x: 0, y: 0, visible: false })
-const marsVehicle = reactive({ mode: 'ON_FOOT', speed: 0, canEnter: false, exitBlocked: false })
-const marsMission = reactive({ stage: 'approach', progress: 0, discovered: false, completedCount: 0, paused: true })
-const marsControlMode = ref('ui')
-const marsCrawlerNotice = ref('')
-const marsCombat = reactive({ dead: false })
-const marsSignalPos = reactive({ x: 0, z: 0 })
-const marsPath = shallowRef([])
-const marsLanderPos = reactive({ x: 0, y: 0, z: -10 })
+const game = shallowRef(null)
+const landingWorld = shallowRef(null)
 
 const poiPanelStyle = computed(() => {
   return {
@@ -249,11 +238,11 @@ const poiPanelStyle = computed(() => {
   };
 });
 
-const viewMode = ref('solar') // 'solar' | 'mars'
+const viewMode = computed(() => game.value ? 'surface' : 'solar')
 const showCloudOverlay = ref(false)
 const cloudFadeIn = ref(false)
 const isLanding = ref(true)
-const enteringText = computed(() => isLanding.value ? t('mars.entering') : t('mars.leaving'))
+const enteringText = computed(() => t(landingWorld.value.id + (isLanding.value ? '.entering' : '.leaving')))
 
 let engine
 let solar
@@ -261,7 +250,6 @@ let timeController
 let sunController
 let lastSimD = 0
 let interactions
-let marsSurface
 let clockTimer
 let planetsWithPOIs = []
 let _isAuraVisible = false
@@ -329,8 +317,10 @@ function onInfoPanelClose() {
   activeOverlay.value = 'planets'
 }
 
-async function onLandOnMars(coords = null) {
-  if (viewMode.value === 'mars') return
+async function onLand(planetId, coords = null) {
+  const world = getGameWorld(planetId)
+  if (!world || game.value || showCloudOverlay.value) return
+  landingWorld.value = world
   infoPlanetId.value = null // Close the panel
   selectedPOI.value = null // Close POI prompt
 
@@ -340,69 +330,33 @@ async function onLandOnMars(coords = null) {
 
   await new Promise(r => setTimeout(r, 2000))
 
-  const MARS_RADIUS = 3389500;
-  const DEG_PER_METER = 180 / (Math.PI * MARS_RADIUS);
-  const targetCoords = (coords && coords.lat !== undefined) ? coords : null;
-
-  if (!marsSurface) {
-    marsControlMode.value = 'ui'
-    const options = { onControlModeChange: mode => { marsControlMode.value = mode } };
-    if (targetCoords) {
-      options.spawnX = (targetCoords.lon - 226.2) / DEG_PER_METER;
-      options.spawnZ = (18.65 - targetCoords.lat) / DEG_PER_METER;
-    }
-    marsSurface = createMarsSurface(engine.renderer, options)
-  } else if (targetCoords) {
-    const tx = (targetCoords.lon - 226.2) / DEG_PER_METER;
-    const tz = (18.65 - targetCoords.lat) / DEG_PER_METER;
-    marsSurface.teleport(tx, tz);
-  }
-  const lPos = marsSurface.getLanderPosition()
-  if (lPos && (marsLanderPos.x !== lPos.x || marsLanderPos.y !== lPos.y || marsLanderPos.z !== lPos.z)) {
-    marsLanderPos.x = lPos.x; marsLanderPos.y = lPos.y; marsLanderPos.z = lPos.z
-  }
-
-  viewMode.value = 'mars'
+  if (!container.value) return
+  game.value = createGameView(engine.renderer, world, coords)
+  const { scene, camera } = game.value.surface
   // Focusing the landing button in the sliding panel can scroll the whole viewport.
   container.value.parentElement.scrollTo(0, 0)
-  engine.setActiveScene(marsSurface.scene, marsSurface.camera)
+  engine.setActiveScene(scene, camera)
   if (interactions) interactions.setEnabled(false)
 
-  window.addEventListener('keydown', marsSurface.onKeyDown)
-  window.addEventListener('keyup', marsSurface.onKeyUp)
-
-
   cloudFadeIn.value = false
-  setTimeout(() => { showCloudOverlay.value = false }, 2000)
-}
-
-function onClearMarsPath() {
-  if (marsSurface) {
-    marsSurface.clearPath()
-    marsPath.value = []
-  }
+  setTimeout(() => { if (isLanding.value) showCloudOverlay.value = false }, 2000)
 }
 
 function returnToOrbit() {
-  marsSurface?.pause()
+  if (!game.value || !isLanding.value) return
+  game.value.surface.pause()
   isLanding.value = false
   showCloudOverlay.value = true
   setTimeout(() => { cloudFadeIn.value = true }, 10)
 
   setTimeout(() => {
-    viewMode.value = 'solar'
+    if (!game.value) return
     engine.setActiveScene()
     if (interactions) interactions.setEnabled(true)
 
-    window.removeEventListener('keydown', marsSurface.onKeyDown)
-    window.removeEventListener('keyup', marsSurface.onKeyUp)
-
-    // Clear exploration history when returning to orbit
-    marsSurface.clearPath()
-    marsPath.value = []
-
-    marsSurface.dispose()
-    marsSurface = null
+    game.value.surface.clearPath()
+    game.value.dispose()
+    game.value = null
 
     cloudFadeIn.value = false
     setTimeout(() => { showCloudOverlay.value = false }, 2000)
@@ -732,8 +686,8 @@ onMounted(async () => {
         if (progress < 1) {
           requestAnimationFrame(animateCamera)
         } else {
-          // Re-enable controls after the opening flight completes.
-          engine.controls.enabled = true
+          // A quick landing can give the same canvas to the game before this flight ends.
+          if (!game.value) engine.controls.enabled = true
         }
       }
       animateCamera()
@@ -899,30 +853,8 @@ onMounted(async () => {
           animatePOIs(p.pois);
         }
       }
-    } else if (viewMode.value === 'mars' && marsSurface) {
-      marsSurface.update(delta)
-      marsCrawlerNotice.value = marsSurface.getCrawlerNotice()
-      Object.assign(marsCombat, marsSurface.getCombatState() || { dead: false })
-      Object.assign(marsVehicle, marsSurface.getVehicleState())
-      Object.assign(marsMission, marsSurface.getMissionState())
-      Object.assign(marsBaseMarker, marsSurface.getBaseMarker())
-      Object.assign(marsSignalPos, marsSurface.getSignalPosition())
-      const pPos = marsSurface.getPlayerPosition()
-      // Optimization: Mutate reactive properties directly
-      marsPlayerPos.x = pPos.x
-      marsPlayerPos.y = pPos.y
-      marsPlayerPos.z = pPos.z
-      marsPlayerYaw.value = marsSurface.getPlayerYaw()
-      const currentPath = marsSurface.getExplorationPath();
-      // Optimization: Avoid shallow copy spread; MarsHUD handles the array
-      if (currentPath.length !== marsPath.value.length) {
-        marsPath.value = currentPath;
-      }
-
-      const lPos = marsSurface.getLanderPosition()
-      if (lPos && (marsLanderPos.x !== lPos.x || marsLanderPos.y !== lPos.y || marsLanderPos.z !== lPos.z)) {
-        marsLanderPos.x = lPos.x; marsLanderPos.y = lPos.y; marsLanderPos.z = lPos.z
-      }
+    } else {
+      game.value.update(delta)
     }
 
     // Update simulation time display from controller
@@ -1036,12 +968,9 @@ onUnmounted(() => {
   clearInterval(clockTimer)
   interactions?.dispose()
   solar?.asteroidField?.dispose()
+  game.value?.dispose()
+  game.value = null
   engine?.dispose()
-  if (marsSurface) {
-    window.removeEventListener('keydown', marsSurface.onKeyDown)
-    window.removeEventListener('keyup', marsSurface.onKeyUp)
-    marsSurface.dispose()
-  }
 })
 </script>
 
@@ -1070,7 +999,6 @@ onUnmounted(() => {
   left: 0;
   width: 100%;
   height: 100%;
-  background: #8a4b38; /* Dusty Mars atmosphere color */
   opacity: 0;
   pointer-events: none;
   z-index: 2000;
@@ -1101,39 +1029,6 @@ onUnmounted(() => {
 @keyframes pulse {
   0%, 100% { opacity: 0.7; transform: scale(1); }
   50% { opacity: 1; transform: scale(1.05); }
-}
-
-/* Mars Surface UI */
-.mars-ui {
-  position: absolute;
-  bottom: 40px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  z-index: 1000;
-  pointer-events: none;
-}
-
-.return-btn {
-  pointer-events: auto;
-  padding: 12px 24px;
-  background: rgba(30, 30, 40, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 30px;
-  color: white;
-  font-weight: 600;
-  cursor: pointer;
-  backdrop-filter: blur(10px);
-  transition: all 0.3s;
-}
-
-.return-btn:hover {
-  background: rgba(60, 60, 80, 0.9);
-  transform: translateY(-2px);
-  border-color: #fff;
 }
 
 /* POI Overlay Styles */

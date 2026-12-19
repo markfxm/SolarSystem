@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMarsControls } from '../planets/Mars/MarsControls.js'
-import { createMarsMission, createMarsMissionDefinitions } from '../planets/Mars/MarsMission.js'
+import { createControls } from '../game/core/Controls.js'
+import { createMission } from '../game/core/Mission.js'
+import { createMarsMissionDefinitions } from '../game/worlds/mars/missions.js'
 
 function setup() {
   const doc = new EventTarget(), win = new EventTarget(), modes = []
@@ -10,7 +11,7 @@ function setup() {
   const element = { requestPointerLock() { doc.pointerLockElement = element; change() } }
   const change = () => doc.dispatchEvent(new Event('pointerlockchange'))
   doc.exitPointerLock = () => { doc.pointerLockElement = null; change() }
-  const controls = createMarsControls(element, mode => modes.push(mode), doc, win)
+  const controls = createControls(element, mode => modes.push(mode), doc, win)
   return { doc, win, controls, modes, element, change }
 }
 
@@ -43,6 +44,17 @@ test('only survival locks the cursor and a browser unlock pauses play', () => {
   controls.requestExplore()
   assert.equal(doc.pointerLockElement, null)
   assert.deepEqual(modes, ['explore', 'ui', 'explore', 'paused', 'explore', 'paused', 'explore'])
+  controls.dispose()
+})
+
+test('unlocking immediately after a successful request still pauses before the first lock event', async () => {
+  const { controls, doc, element, change } = setup()
+  element.requestPointerLock = async () => { doc.pointerLockElement = element }
+  controls.requestExplore(true)
+  await Promise.resolve()
+  doc.pointerLockElement = null
+  change()
+  assert.equal(controls.mode, 'paused')
   controls.dispose()
 })
 
@@ -106,7 +118,7 @@ test('focus loss and a hidden tab pause exploration until an explicit resume', (
 test('scan advances in UI, freezes in paused and resumes preserved progress', () => {
   const f = setup()
   const position = { x: 0, z: 0 }
-  const mission = createMarsMission(createMarsMissionDefinitions([
+  const mission = createMission(createMarsMissionDefinitions([
     { id: 'signal01', position }, { id: 'signal02', position: { x: 100, z: 100 } },
   ], { x: 50, z: 50 }))
   const tick = delta => mission.update(delta, position, f.controls.mode !== 'paused')

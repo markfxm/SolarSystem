@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMinimapTrailCache, strokeMinimapTrail } from '../planets/Mars/MarsMinimapTrail.js'
+import { createMinimapTrailCache, strokeMinimapTrail } from '../game/ui/MinimapTrail.js'
 
 function recordingCache() {
   return createMinimapTrailCache(() => ({

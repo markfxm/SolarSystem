@@ -2,8 +2,8 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
-// Static expedition hardware; placement, collision and lifetime belong to MarsExpedition.
-export function createMarsRover() {
+// Static expedition hardware; placement, collision and lifetime belong to the expedition.
+export function createNomadRover(expeditionLabel = 'SURFACE EXPEDITION') {
   const rover = new THREE.Group()
   rover.name = 'Nomad six-wheel rover'
   let seed = 71
@@ -279,7 +279,7 @@ export function createMarsRover() {
   const decalMap = texture((ctx, size) => {
     ctx.clearRect(0, 0, size, size)
     ctx.fillStyle = '#303331'; ctx.font = 'bold 76px monospace'; ctx.fillText('NOMAD', 24, 87)
-    ctx.font = '22px monospace'; ctx.fillText('MARS EXPEDITION', 27, 126)
+    ctx.font = '22px monospace'; ctx.fillText(expeditionLabel, 27, 126)
     ctx.font = 'bold 75px monospace'; ctx.fillText('A-01', 25, 243)
     ctx.font = '21px monospace'; ctx.fillText('EXPLORE / STUDY / RETURN', 27, 282)
     ctx.fillStyle = '#bcb38a'; ctx.fillRect(0, 350, size, 62)

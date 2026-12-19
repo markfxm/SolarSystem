@@ -42,7 +42,7 @@
 .selected-body-card dd { margin: 5px 0 0; font-size: 12px; }
 .card-explore { font-size: 12px; width: 100%; border: 1px solid #ffffff25; background: transparent; color: #ece7dd; }
 .hover-label { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); font-size: 12px; letter-spacing: .15em; color: #ddd; pointer-events: none; }
-.mars-language { position: absolute; top: 24px; right: 24px; z-index: 1100; }
+.surface-language { position: absolute; top: 24px; right: 24px; z-index: 1100; }
 .solar-system-root .tour-panel { top: 104px; max-height: calc(100dvh - 128px); background: #0c0e12f2; border-color: #ffffff20; }
 .solar-system-root .transit-panel:not(.visible) { visibility: hidden; }
 .top-navigation button:hover, .explorer-panel button:hover { color: #f1cf9c; }

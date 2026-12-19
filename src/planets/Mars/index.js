@@ -8,6 +8,4 @@ export class Mars extends BasePlanet {
   create(texture) {
     return this.createMesh(texture);
   }
-
-  // Mars specific logic for surface exploration could be initiated here if needed
 }

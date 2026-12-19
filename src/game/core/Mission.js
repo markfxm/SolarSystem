@@ -1,13 +1,6 @@
-export const SCAN_RANGE = 15
-export const SCAN_SECONDS = 3
-export const BASE_RANGE = 3
-
-// Add future missions here; world anchors are supplied by the expedition scene.
-export function createMarsMissionDefinitions(signals, base) {
-  return [
-    { id: 'survey-01', number: '01', signalId: 'signal01', label: 'mars.signal01', discovery: 'mars.discovery', radius: SCAN_RANGE, prompt: 'mars.scan_anomaly' },
-    { id: 'survey-02', number: '02', signalId: 'signal02', label: 'mars.signal02', discovery: 'mars.discovery02', radius: 8, prompt: 'mars.scan_target' },
-  ].map(definition => ({
+// Connect a world's survey descriptions to its global signal and base positions.
+export function createSurveyMissions(surveys, signals, base, scanSeconds, baseRange) {
+  return surveys.map(definition => ({
     ...definition,
     targets: [
       {
@@ -16,14 +9,14 @@ export function createMarsMissionDefinitions(signals, base) {
         radius: definition.radius,
         type: 'scan',
         prompt: definition.prompt,
-        duration: SCAN_SECONDS,
+        duration: scanSeconds,
         onComplete({ state, advanceTarget }) {
           state.discovered = true
           advanceTarget()
         },
       },
       {
-        id: 'base', position: base, radius: BASE_RANGE, type: 'upload', prompt: 'mars.upload_data',
+        id: 'base', position: base, radius: baseRange, type: 'upload', prompt: 'game.upload_data',
         onComplete({ completeMission }) { completeMission() },
       },
     ],
@@ -31,7 +24,7 @@ export function createMarsMissionDefinitions(signals, base) {
 }
 
 // One landing session. Both input and proximity read the same active target.
-export function createMarsMission(definitions) {
+export function createMission(definitions) {
   let missionIndex = 0, targetIndex = 0
   const state = {
     stage: 'approach', progress: 0, discovered: false, paused: true,

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { makeProbeArmorTexture, makeSurfaceTexture } from './MarsEnvironment.js'
-import { createMarsRover } from './MarsRover.js'
+import { makeSurfaceTexture, seededRandom } from '../../graphics/SurfaceAssets.js'
+import { createNomadRover } from '../../vehicles/NomadRover.js'
 
 // Modular expedition hardware. Resources are local to one landing site's lifetime.
 export function createMarsExpedition(scene, camera, getHeight, x, z, collision, origin = { x: 0, z: 0 }) {
@@ -191,7 +191,7 @@ export function createMarsExpedition(scene, camera, getHeight, x, z, collision, 
   }
 
   // The visual model keeps the existing landing-site anchor and front direction.
-  const rover = createMarsRover()
+  const rover = createNomadRover('MARS EXPEDITION')
   rover.position.set(x + 9, getHeight(x + 9, z - 21), z - 21)
   rover.rotation.y = -0.65
   root.add(rover)
@@ -395,4 +395,53 @@ export function createMarsExpedition(scene, camera, getHeight, x, z, collision, 
       root.removeFromParent(); scanner.removeFromParent()
     }
   }
+}
+
+// The cylinder unwraps once around the eight armor plates, starting at the front plate.
+function makeProbeArmorTexture(metalMap) {
+  const canvas = document.createElement('canvas')
+  const plate = 256
+  canvas.width = plate * 8
+  canvas.height = plate
+  const ctx = canvas.getContext('2d')
+  const random = seededRandom(107)
+  for (let side = 0; side < 8; side++) {
+    const left = side * plate
+    ctx.drawImage(metalMap.image, left, 0, plate, plate)
+    ctx.fillStyle = 'rgba(255,249,230,.62)'
+    ctx.fillRect(left, 0, plate, plate)
+    ctx.strokeStyle = '#80796c'
+    ctx.lineWidth = 2
+    ctx.strokeRect(left + 4, 5, 248, 246)
+    ctx.fillStyle = '#585950'
+    for (const x of [13, 243]) for (const y of [14, 242]) ctx.fillRect(left + x - 2, y - 2, 4, 4)
+    // Recessed radiator louvers on the equipment bays flanking the ID plate.
+    if (side % 2 === 1) {
+      ctx.fillStyle = '#756e60'; ctx.fillRect(left + 38, 50, 177, 95)
+      ctx.fillStyle = '#3e4240'; ctx.fillRect(left + 44, 56, 165, 83)
+      for (let row = 0; row < 7; row++) {
+        ctx.fillStyle = '#a29e8b'; ctx.fillRect(left + 48, 60 + row * 11, 157, 3)
+      }
+    }
+    ctx.fillStyle = '#9d582e'; ctx.fillRect(left + 15, 19, 41, 8)
+    ctx.fillStyle = '#484e4e'; ctx.fillRect(left + 60, 19, 18, 8)
+    if (side === 0 || side === 4) {
+      ctx.fillStyle = '#383c38'
+      ctx.font = 'bold 44px sans-serif'
+      ctx.fillText('KEPLER', left + 23, 122)
+      ctx.font = '15px monospace'
+      ctx.fillText('07  /  DEEP SPACE', left + 26, 147)
+      ctx.fillStyle = '#676357'; ctx.fillRect(left + 26, 157, 163, 2)
+    }
+    // Impact scoring and dust accumulate along the skirt.
+    for (let i = 0; i < 100; i++) {
+      const x = random() * 225, y = 256 - random() ** 2 * 105
+      ctx.strokeStyle = i % 4 ? 'rgba(124,79,47,.28)' : 'rgba(69,62,53,.58)'
+      ctx.lineWidth = 0.7 + random() * 2
+      ctx.beginPath(); ctx.moveTo(left + x, y); ctx.lineTo(left + x + random() * 14, y - random() * 8); ctx.stroke()
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  return map
 }

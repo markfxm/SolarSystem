@@ -1,8 +1,6 @@
 import * as THREE from 'three'
-import { createBasaltCrawler } from './BasaltCrawler.js'
-import { createMarsDebris } from './MarsDebris.js'
-import { createPulseRifle } from './MarsPulseRifle.js'
-import { BASE_RANGE } from './MarsMission.js'
+import { createDebris } from './Debris.js'
+import { createPulseRifle } from './PulseRifle.js'
 
 const magazine = 20
 const reserve = 60
@@ -12,7 +10,7 @@ const switchTime = 0.34
 const countdown = (remaining, dt) => remaining - dt < 1e-8 ? 0 : remaining - dt
 
 // One survival life. Ground, collision and the shared rock material belong to the landing.
-export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground, collision, home, base, sound }) {
+export function createCombat({ scene, camera, scanner, rockMaterial, ground, base, sound, createEnemy, gravity, supplyRange }) {
   const state = {
     health: 100, armor: 50, dead: false, seconds: 0, metres: 0, kills: 0,
     weapon: 'scanner', ammo: magazine, reserve, reload: 0, aiming: false,
@@ -20,7 +18,8 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     scan: '', scanDistance: 0, scanHealth: 0,
   }
   const rifle = createPulseRifle(camera)
-  const crawler = createBasaltCrawler(scene, home.x, home.z, rockMaterial, ground, collision, takeClaw)
+  const enemy = createEnemy(takeDamage)
+  state.scanMaxHealth = enemy.health
   const ray = new THREE.Raycaster()
   const center = new THREE.Vector2()
   const previous = camera.position.clone()
@@ -32,7 +31,7 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     state.notice = key
     messageTime = duration
   }
-  function takeClaw(amount) {
+  function takeDamage(amount) {
     const absorbed = Math.min(state.armor, amount)
     state.armor -= absorbed
     state.health = Math.max(0, state.health - (amount - absorbed))
@@ -50,7 +49,7 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     ray.far = range
     const hits = []
     for (const child of scene.children) {
-      if (child === camera || child === chips?.group || child === crawler.debrisGroup) continue
+      if (child === camera || child === chips?.group || child === enemy.debrisGroup) continue
       child.traverseVisible(object => {
         if (!object.isMesh || object.material.side === THREE.BackSide || object.material.transparent) return
         object.raycast(ray, hits)
@@ -63,7 +62,7 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     return closest
   }
   function isCreature(hit) {
-    for (let obj = hit?.object; obj; obj = obj.parent) if (obj === crawler.root) return true
+    for (let obj = hit?.object; obj; obj = obj.parent) if (obj === enemy.root) return true
     return false
   }
   function scan() {
@@ -89,16 +88,16 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     if (!hit) return
     if (isCreature(hit)) {
       state.hitMarker = 0.22
-      crawler.takeDamage(20)
-      if (!crawler.health) {
+      enemy.takeDamage(20)
+      if (!enemy.health) {
         state.kills++
         sound('fracture')
-        notify('crawler_down')
+        notify('enemy_down')
         return
       }
     }
     chips?.dispose()
-    chips = createMarsDebris(scene, hit.point, rockMaterial, ground)
+    chips = createDebris(scene, hit.point, rockMaterial, ground, gravity)
   }
 
   function equip(weapon) {
@@ -141,7 +140,7 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     distance += Math.hypot(player.x - previous.x, player.z - previous.z)
     previous.copy(player)
     state.metres = Math.round(distance)
-    state.canSupply = onFoot && Math.hypot(player.x - base.x, player.z - base.z) <= BASE_RANGE
+    state.canSupply = onFoot && Math.hypot(player.x - base.x, player.z - base.z) <= supplyRange
     messageTime -= delta
     if (messageTime <= 0) state.notice = ''
     state.damageFlash = Math.max(0, state.damageFlash - delta * 2.2)
@@ -151,7 +150,7 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
       chips.dispose()
       chips = null
     }
-    crawler.update(delta, camera.position, onFoot)
+    enemy.update(delta, camera.position, onFoot)
     if (state.health < 25 && state.health > 0) {
       heartbeat -= delta
       if (heartbeat <= 0) {
@@ -177,13 +176,13 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     const draw = Math.sin(Math.PI * switching / switchTime)
     scanner.visible = onFoot && held === 'scanner'
     scanner.position.y -= draw * 0.5
-    const p = crawler.root.position
+    const p = enemy.root.position
     const range = Math.hypot(p.x - player.x, p.z - player.z)
-    if (!crawler.health || range > scanRange + 1) scanned = false
-    state.scan = scanned && scanner.visible ? crawler.state : ''
+    if (!enemy.health || range > scanRange + 1) scanned = false
+    state.scan = scanned && scanner.visible ? enemy.state : ''
     if (state.scan) {
       state.scanDistance = Math.round(range * 10) / 10
-      state.scanHealth = crawler.health
+      state.scanHealth = enemy.health
     }
     if (onFoot) {
       camera.rotation.x += recoil * 0.026 + Math.sin(time * 67) * state.damageFlash * 0.025
@@ -195,10 +194,10 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
 
   return {
     state, update, keyDown, mouseDown, interact, equip,
-    get notice() { return crawler.notice },
+    get notice() { return enemy.notice },
     releaseAim() { state.aiming = false },
     shiftOrigin(dx, dz) {
-      crawler.shiftOrigin(dx, dz)
+      enemy.shiftOrigin(dx, dz)
       for (const p of [previous, base, chips?.group.position, rifle.impact]) {
         if (!p) continue
         p.x -= dx
@@ -207,7 +206,7 @@ export function createMarsCombat({ scene, camera, scanner, rockMaterial, ground,
     },
     dispose() {
       rifle.dispose()
-      crawler.dispose()
+      enemy.dispose()
       chips?.dispose()
     },
   }

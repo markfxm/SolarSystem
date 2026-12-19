@@ -1,19 +1,18 @@
 <script setup>
-import { ref, onUnmounted, computed, watch } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import LanguagePanel from '../../components/LanguagePanel.vue'
-import { createMinimapTrailCache, strokeMinimapTrail } from './MarsMinimapTrail.js'
+import { createMinimapTrailCache, strokeMinimapTrail } from './MinimapTrail.js'
+import { surfaceCoordinates } from '../core/coordinates.js'
 
 const props = defineProps({
-  isVisible: Boolean,
+  world: { type: Object, required: true },
   vehicle: { type: Object, default: () => ({ mode: 'ON_FOOT', speed: 0, canEnter: false }) },
   controlMode: { type: String, default: 'ui' },
-  crawlerNotice: { type: String, default: '' },
+  enemyNotice: { type: String, default: '' },
   combat: { type: Object, default: () => ({}) },
   baseMarker: { type: Object, default: () => ({ visible: false }) },
   mission: { type: Object, default: () => ({ stage: 'approach', progress: 0 }) },
   signalPos: { type: Object, default: () => ({ x: 80, z: -180 }) },
-  planetId: String,
-  planetName: String,
   playerPos: {
     type: Object,
     default: () => ({ x: 0, y: 0, z: 0 })
@@ -34,6 +33,9 @@ const props = defineProps({
 
 import { t } from '../../utils/i18n'
 
+const planetName = computed(() => t('planet.' + props.world.id))
+const worldText = key => t(props.world.id + '.' + key)
+
 const emit = defineEmits(['exit', 'clear-path', 'continue', 'open-ui', 'respawn'])
 
 const isExpanded = ref(false)
@@ -52,15 +54,6 @@ watch(() => props.controlMode, mode => {
     choosingMode.value = false
   }
 })
-watch(() => props.isVisible, () => {
-  choosingMode.value = true
-  selectedMode.value = 'exploration'
-  isExpanded.value = false
-  miniMapVisible.value = true
-  mapOffset.x = 0; mapOffset.z = 0
-  waypoint = null
-  mapDrag = null
-})
 const showCompletionNotice = ref(false)
 watch(() => props.mission.completedCount, (count, _previous, onCleanup) => {
   showCompletionNotice.value = count > 0
@@ -73,11 +66,11 @@ const target = computed(() => props.mission.activeTarget?.position || props.sign
 const signalLabel = computed(() => props.mission.signalLabel ? t(props.mission.signalLabel) : '')
 const scanPrompt = computed(() => props.mission.scanTarget ? t(props.mission.scanTarget.prompt, { signal: signalLabel.value }) : '')
 const interactionPrompt = computed(() => props.mission.activeTarget ? t(props.mission.activeTarget.prompt, { signal: signalLabel.value }) : '')
-const targetLabel = computed(() => returning.value ? t('mars.base_terminal') : signalLabel.value)
+const targetLabel = computed(() => returning.value ? t('game.base_terminal') : signalLabel.value)
 const objective = computed(() => {
   if (['ready', 'upload'].includes(props.mission.stage)) return interactionPrompt.value
   const key = { approach: 'investigate_target', scanning: 'scanning_target', return: 'return_base', complete: 'mission_complete_number' }[props.mission.stage] || 'investigate_target'
-  return t('mars.' + key, { signal: signalLabel.value, number: props.mission.number })
+  return t('game.' + key, { signal: signalLabel.value, number: props.mission.number })
 })
 const targetDistance = computed(() => {
   const dx = target.value.x - props.playerPos.x
@@ -85,7 +78,7 @@ const targetDistance = computed(() => {
   return Math.round(Math.sqrt(dx * dx + dz * dz))
 })
 const handleMapKey = (event) => {
-  if (!props.isVisible || choosingMode.value || props.combat.dead || event.repeat || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+  if (choosingMode.value || props.combat.dead || event.repeat || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
   if (event.key.toLowerCase() === 'm') {
     if (isExpanded.value) toggleExpand()
     else miniMapVisible.value = !miniMapVisible.value
@@ -94,23 +87,12 @@ const handleMapKey = (event) => {
 }
 window.addEventListener('keydown', handleMapKey)
 
-const MARS_RADIUS = 3389500; // meters
-const DEG_PER_METER = 180 / (Math.PI * MARS_RADIUS);
-const BASE_LAT = 18.65;
-const BASE_LON = 226.2;
-
+const coordinates = computed(() => surfaceCoordinates(props.world, props.playerPos))
 const currentLat = computed(() => {
-  // In our engine, -Z is North
-  const lat = BASE_LAT + (-props.playerPos.z * DEG_PER_METER);
-  const suffix = lat >= 0 ? 'N' : 'S';
-  return `${Math.abs(lat).toFixed(4)}° ${suffix}`;
+  const { lat } = coordinates.value
+  return Math.abs(lat).toFixed(4) + '° ' + (lat >= 0 ? 'N' : 'S')
 })
-
-const currentLon = computed(() => {
-  // X is East
-  const lon = (BASE_LON + (props.playerPos.x * DEG_PER_METER) + 360) % 360;
-  return `${lon.toFixed(4)}° E`;
-})
+const currentLon = computed(() => coordinates.value.lon.toFixed(4) + '° E')
 
 const zoomLevel = ref(0.4) // Base zoom
 const canvasRef = ref(null)
@@ -148,17 +130,17 @@ function mapPointerUp(event) {
 
 // i18n Caching: Pre-translate static labels to avoid lookup overhead in the 60fps loop
 const labels = computed(() => ({
-  start: t('mars.start'),
-  north: t('mars.north'),
-  south: t('mars.south'),
-  west: t('mars.west'),
-  east: t('mars.east'),
-  location: t('mars.location'),
-  lat: t('mars.lat'),
-  lon: t('mars.lon'),
-  resetPath: t('mars.reset_path'),
-  mapHintExpanded: t('mars.map_hint_expanded'),
-  mapHintCollapsed: t(survival.value && props.controlMode === 'explore' ? 'mars.map_hint_key' : 'mars.map_hint_collapsed')
+  start: t('game.start'),
+  north: t('game.north'),
+  south: t('game.south'),
+  west: t('game.west'),
+  east: t('game.east'),
+  location: t('game.location'),
+  lat: t('game.lat'),
+  lon: t('game.lon'),
+  resetPath: t('game.reset_path'),
+  mapHintExpanded: t('game.map_hint_expanded'),
+  mapHintCollapsed: t(survival.value && props.controlMode === 'explore' ? 'game.map_hint_key' : 'game.map_hint_collapsed')
 }))
 
 const MAP_SIZE = 220
@@ -334,7 +316,7 @@ const drawMap = (force = false) => {
     const dist = Math.sqrt(dx * dx + dz * dz).toFixed(1)
     ctx.textAlign = 'left'
     // Dynamic translation: still involves lookup but only when expanded and once per frame
-    ctx.fillText(t('mars.dist_start', { dist }), 10, size - 25)
+    ctx.fillText(t('game.dist_start', { dist }), 10, size - 25)
   }
 }
 
@@ -357,11 +339,7 @@ const stopLoop = () => {
   }
 }
 
-// Optimization: Start/Stop rendering loop based on visibility to save CPU/GPU when idle
-watch(() => props.isVisible, (visible) => {
-  if (visible) startLoop()
-  else stopLoop()
-}, { immediate: true })
+onMounted(startLoop)
 
 onUnmounted(() => {
   stopLoop()
@@ -371,44 +349,44 @@ onUnmounted(() => {
 
 <template>
   <Transition name="fade">
-    <div v-if="isVisible" class="planet-surface-hud">
+    <div class="planet-surface-hud">
       <div v-if="choosingMode" class="control-overlay">
-        <section class="control-panel" role="dialog" aria-modal="true" aria-labelledby="mars-mode-heading">
-          <h2 id="mars-mode-heading">{{ t('mars.choose_mode') }}</h2>
+        <section class="control-panel" role="dialog" aria-modal="true" aria-labelledby="surface-mode-heading">
+          <h2 id="surface-mode-heading">{{ t('game.choose_mode', { planet: planetName }) }}</h2>
           <div class="mode-options">
             <label v-for="mode in ['exploration', 'survival']" :key="mode" class="mode-option" :class="mode">
-              <img :src="'/mars/' + mode + '.jpg'" alt="">
+              <img :src="world.images[mode]" alt="">
               <span class="mode-name">
-                <input type="radio" name="mars-mode" :value="mode" v-model="selectedMode">
-                {{ t('mars.' + mode) }}
+                <input type="radio" name="surface-mode" :value="mode" v-model="selectedMode">
+                {{ t('game.' + mode) }}
               </span>
-              <span class="mode-description">{{ t('mars.' + mode + '_desc') }}</span>
+              <span class="mode-description">{{ mode === 'survival' ? worldText('survival_desc') : t('game.exploration_desc') }}</span>
             </label>
           </div>
           <details>
-            <summary>{{ t('mars.control_help') }}</summary>
-            <p>{{ t('mars.control_details', { mouse: t(survival ? 'mars.mouse_locked' : 'mars.mouse_free') }) }}</p>
-            <p v-if="survival">{{ t('mars.survival_help') }}</p>
+            <summary>{{ t('game.control_help') }}</summary>
+            <p>{{ t('game.control_details', { mouse: t(survival ? 'game.mouse_locked' : 'game.mouse_free') }) }}</p>
+            <p v-if="survival">{{ t('game.survival_help') }}</p>
           </details>
-          <details><summary>{{ t('mars.settings') }}</summary><LanguagePanel /></details>
+          <details><summary>{{ t('game.settings') }}</summary><LanguagePanel /></details>
           <div class="action-row">
-            <button class="continue-button" @click="emit('continue', selectedMode)">{{ t(selectedMode === 'survival' ? 'mars.start_survival' : 'mars.start_exploring') }}</button>
-            <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
+            <button class="continue-button" @click="emit('continue', selectedMode)">{{ t(selectedMode === 'survival' ? 'game.start_survival' : 'game.start_exploring') }}</button>
+            <button @click="emit('exit')">{{ t('game.return_orbit') }}</button>
           </div>
         </section>
       </div>
       <div v-else-if="survival && combat.dead" class="control-overlay lost-overlay">
         <section class="control-panel lost-panel" role="dialog" aria-modal="true" aria-labelledby="lost-title">
-          <h2 id="lost-title">{{ t('mars.lost') }}</h2>
-          <p>{{ t('mars.offline') }}</p>
+          <h2 id="lost-title">{{ t('game.lost') }}</h2>
+          <p>{{ t('game.offline') }}</p>
           <dl>
-            <div><dt>{{ t('mars.life_time') }}</dt><dd>{{ lifeTime }}</dd></div>
-            <div><dt>{{ t('mars.travelled') }}</dt><dd>{{ combat.metres }} m</dd></div>
-            <div><dt>{{ t('mars.kills') }}</dt><dd>{{ combat.kills }}</dd></div>
+            <div><dt>{{ t('game.life_time') }}</dt><dd>{{ lifeTime }}</dd></div>
+            <div><dt>{{ t('game.travelled') }}</dt><dd>{{ combat.metres }} m</dd></div>
+            <div><dt>{{ t('game.kills') }}</dt><dd>{{ combat.kills }}</dd></div>
           </dl>
           <div class="action-row">
-            <button class="continue-button" @click="emit('respawn')">{{ t('mars.respawn') }}</button>
-            <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
+            <button class="continue-button" @click="emit('respawn')">{{ t('game.respawn') }}</button>
+            <button @click="emit('exit')">{{ t('game.return_orbit') }}</button>
           </div>
         </section>
       </div>
@@ -418,39 +396,39 @@ onUnmounted(() => {
       <div class="location-drawer-container">
         <div class="location-panel" :class="{ 'survival-panel': survival }">
           <div v-if="!survival" class="label">{{ labels.location }}</div>
-          <div class="value">{{ planetName }} · {{ t('mars.' + selectedMode) }}</div>
+          <div class="value">{{ planetName }} · {{ t('game.' + selectedMode) }}</div>
           <div v-if="survival" class="vitals" :class="{ critical: combat.health < 25 }">
-            <div class="hp"><span>{{ t('mars.health') }}</span><progress :value="combat.health" max="100" /><b>{{ combat.health }}</b></div>
-            <div class="armor"><span>{{ t('mars.armor') }}</span><progress :value="combat.armor" max="50" /><b>{{ combat.armor }}</b></div>
+            <div class="hp"><span>{{ t('game.health') }}</span><progress :value="combat.health" max="100" /><b>{{ combat.health }}</b></div>
+            <div class="armor"><span>{{ t('game.armor') }}</span><progress :value="combat.armor" max="50" /><b>{{ combat.armor }}</b></div>
             <div><span>O₂</span><progress value="98" max="100" /><b>98%</b></div>
-            <strong v-if="combat.health < 25">{{ t('mars.critical') }}</strong>
-            <strong v-else-if="!combat.armor">{{ t('mars.armor_lost') }}</strong>
+            <strong v-if="combat.health < 25">{{ t('game.critical') }}</strong>
+            <strong v-else-if="!combat.armor">{{ t('game.armor_lost') }}</strong>
           </div>
           <div v-else class="coords">
             {{ labels.lat }}: {{ currentLat }} | {{ labels.lon }}: {{ currentLon }}
           </div>
 
           <section class="mission-section">
-            <div class="label">{{ t('mars.mission_number', { number: mission.number }) }}</div>
+            <div class="label">{{ t('game.mission_number', { number: mission.number }) }}</div>
             <h2>{{ objective }}</h2>
-            <p v-if="!survival">{{ t('mars.mission_desc') }}</p>
+            <p v-if="!survival">{{ worldText('mission_desc') }}</p>
             <div v-if="!survival" class="mission-status" role="status" aria-live="polite">
-              <div :class="{ active: mission.stage === 'approach' }" :aria-current="mission.stage === 'approach' ? 'step' : undefined">{{ mission.stage === 'approach' ? '○' : '✓' }} {{ t('mars.reach_target', { signal: signalLabel }) }}</div>
+              <div :class="{ active: mission.stage === 'approach' }" :aria-current="mission.stage === 'approach' ? 'step' : undefined">{{ mission.stage === 'approach' ? '○' : '✓' }} {{ t('game.reach_target', { signal: signalLabel }) }}</div>
               <div :class="{ active: ['ready', 'scanning'].includes(mission.stage) }" :aria-current="['ready', 'scanning'].includes(mission.stage) ? 'step' : undefined">{{ mission.discovered ? '✓' : '○' }} {{ scanPrompt }}</div>
-              <div :class="{ active: mission.stage === 'return' }" :aria-current="mission.stage === 'return' ? 'step' : undefined">{{ ['upload', 'complete'].includes(mission.stage) ? '✓' : '○' }} {{ t('mars.return_base') }}</div>
-              <div :class="{ active: mission.stage === 'upload' }" :aria-current="mission.stage === 'upload' ? 'step' : undefined">{{ mission.stage === 'complete' ? '✓' : '○' }} {{ t('mars.upload_data') }}</div>
-              <p v-if="mission.discovered">{{ t(mission.discoveryKey) }}</p>
+              <div :class="{ active: mission.stage === 'return' }" :aria-current="mission.stage === 'return' ? 'step' : undefined">{{ ['upload', 'complete'].includes(mission.stage) ? '✓' : '○' }} {{ t('game.return_base') }}</div>
+              <div :class="{ active: mission.stage === 'upload' }" :aria-current="mission.stage === 'upload' ? 'step' : undefined">{{ mission.stage === 'complete' ? '✓' : '○' }} {{ t('game.upload_data') }}</div>
+              <p v-if="mission.discovered && mission.discoveryKey">{{ t(mission.discoveryKey) }}</p>
             </div>
           </section>
           <section v-if="!survival" class="suit-section">
-            <div class="label">{{ t('mars.suit_status') }}</div>
+            <div class="label">{{ t('game.suit_status') }}</div>
             <div class="telemetry"><span>O₂</span><span>98%<meter min="0" max="100" value="98" /></span></div>
-            <div class="telemetry"><span>{{ t('mars.pressure') }}</span><span>0.98 atm<meter min="0" max="1" value="0.98" /></span></div>
-            <div class="telemetry"><span>{{ t('mars.radiation') }}</span><span>0.12 mSv/h<meter min="0" max="1" value="0.12" /></span></div>
-            <div class="telemetry"><span>{{ t('mars.temperature') }}</span><span>−52°C</span></div>
+            <div class="telemetry"><span>{{ t('game.pressure') }}</span><span>0.98 atm<meter min="0" max="1" value="0.98" /></span></div>
+            <div class="telemetry"><span>{{ t('game.radiation') }}</span><span>0.12 mSv/h<meter min="0" max="1" value="0.12" /></span></div>
+            <div class="telemetry"><span>{{ t('game.temperature') }}</span><span>{{ world.temperature }}</span></div>
           </section>
-          <div class="target-distance">{{ returning ? t('mars.distance_base') : targetLabel }} <strong>{{ targetDistance }} m</strong></div>
-          <div v-if="planetId === 'mars'" class="history-actions">
+          <div class="target-distance">{{ returning ? t('game.distance_base') : targetLabel }} <strong>{{ targetDistance }} m</strong></div>
+          <div class="history-actions">
             <button class="clear-btn" @click="$emit('clear-path')">{{ labels.resetPath }}</button>
           </div>
         </div>
@@ -458,7 +436,7 @@ onUnmounted(() => {
 
       <!-- Minimap -->
       <div
-        v-if="planetId === 'mars' && (miniMapVisible || isExpanded)"
+        v-if="miniMapVisible || isExpanded"
         class="minimap-wrapper"
         :class="{ expanded: isExpanded }"
       >
@@ -481,63 +459,63 @@ onUnmounted(() => {
           <canvas ref="canvasRef"></canvas>
         </div>
         <div class="map-hint">{{ isExpanded ? labels.mapHintExpanded : labels.mapHintCollapsed }}</div>
-        <button v-if="isExpanded" class="map-action" @click="toggleExpand">{{ t(controlMode === 'paused' ? 'mars.close_map_paused' : 'mars.close_map') }}</button>
+        <button v-if="isExpanded" class="map-action" @click="toggleExpand">{{ t(controlMode === 'paused' ? 'game.close_map_paused' : 'game.close_map') }}</button>
         <button v-if="isExpanded" class="map-action" @click="emit('clear-path')">{{ labels.resetPath }}</button>
       </div>
 
       <div v-if="baseMarker.visible && returning" class="base-world-marker" :style="{ left: baseMarker.x + '%', top: baseMarker.y + '%' }">
-        ◉ {{ t('mars.base_terminal') }}<small>{{ targetDistance }} m</small>
+        ◉ {{ t('game.base_terminal') }}<small>{{ targetDistance }} m</small>
       </div>
       <div v-if="controlMode === 'explore'" class="crosshair" :class="{ 'rifle-sight': survival && rifle, 'shot-hit': survival && combat.hitMarker > 0 }" aria-hidden="true">·</div>
       <template v-if="survival && vehicle.mode === 'ON_FOOT' && controlMode === 'explore'">
         <section v-if="combat.scan" class="bio-readout">
-          <strong>{{ t('mars.crawler') }}</strong>
-          <span>{{ t('mars.threat') }}</span>
-          <div>{{ t('mars.health') }} <b>{{ combat.scanHealth }} / 120</b></div>
-          <div>{{ t('mars.behavior') }} <b>{{ t('mars.stages.' + combat.scan) }}</b></div>
-          <div>{{ t('mars.range') }} <b>{{ combat.scanDistance }} m</b></div>
+          <strong>{{ worldText('enemy') }}</strong>
+          <span>{{ worldText('threat') }}</span>
+          <div>{{ t('game.health') }} <b>{{ combat.scanHealth }} / {{ combat.scanMaxHealth }}</b></div>
+          <div>{{ t('game.behavior') }} <b>{{ worldText('stages.' + combat.scan) }}</b></div>
+          <div>{{ t('game.range') }} <b>{{ combat.scanDistance }} m</b></div>
         </section>
         <section class="equipment">
           <div v-if="rifle" class="ammo" :class="{ depleted: !combat.ammo }">
             <strong>{{ combat.ammo }}</strong> / {{ combat.reserve }}
             <span>AURORA PR-7</span>
           </div>
-          <progress v-if="combat.reload" :value="1.8 - combat.reload" max="1.8" :aria-label="t('mars.reload')" />
+          <progress v-if="combat.reload" :value="1.8 - combat.reload" max="1.8" :aria-label="t('game.reload')" />
           <div class="tool-keys">
-            <span :class="{ equipped: !rifle }"><kbd>1</kbd> {{ t('mars.scanner') }}</span>
+            <span :class="{ equipped: !rifle }"><kbd>1</kbd> {{ t('game.scanner') }}</span>
             <span :class="{ equipped: rifle }"><kbd>2</kbd> PR-7</span>
           </div>
-          <div class="tool-hint">{{ t(combat.reload ? 'mars.reload' : rifle ? 'mars.gun_hint' : 'mars.scanner_hint') }}</div>
+          <div class="tool-hint">{{ rifle ? t(combat.reload ? 'game.reload' : 'game.gun_hint') : worldText('scanner_hint') }}</div>
         </section>
       </template>
-      <div v-if="crawlerNotice && controlMode === 'explore'" class="crawler-alert" role="alert">
-        {{ t('mars.' + crawlerNotice) }}
+      <div v-if="enemyNotice && controlMode === 'explore'" class="enemy-alert" role="alert">
+        {{ worldText(enemyNotice) }}
       </div>
       <div class="expedition-actions">
         <div v-if="vehicle.mode === 'IN_VEHICLE'" class="scan-feedback" role="status">
-          NOMAD · {{ Math.round(Math.abs(vehicle.speed) * 3.6) }} km/h · E · {{ t('mars.vehicle_exit') }}
-          <span v-if="vehicle.exitBlocked"> — {{ t('mars.vehicle_blocked') }}</span>
+          NOMAD · {{ Math.round(Math.abs(vehicle.speed) * 3.6) }} km/h · E · {{ t('game.vehicle_exit') }}
+          <span v-if="vehicle.exitBlocked"> — {{ t('game.vehicle_blocked') }}</span>
         </div>
-        <div v-else-if="vehicle.canEnter && controlMode === 'explore'" class="scan-button">E · {{ t('mars.vehicle_enter') }}</div>
+        <div v-else-if="vehicle.canEnter && controlMode === 'explore'" class="scan-button">E · {{ t('game.vehicle_enter') }}</div>
         <div v-else-if="mission.stage === 'scanning'" class="scan-feedback">
-          {{ objective }} {{ Math.round(mission.progress * 100) }}% {{ mission.paused ? t('mars.paused') : '' }}
+          {{ objective }} {{ Math.round(mission.progress * 100) }}% {{ mission.paused ? t('game.paused') : '' }}
           <progress :value="mission.progress" max="1" :aria-label="objective"></progress>
         </div>
         <div v-else-if="['ready', 'upload'].includes(mission.stage) && controlMode === 'explore'" class="scan-button" :class="{ 'upload-button': mission.stage === 'upload' }">E · {{ interactionPrompt }}</div>
         <template v-else-if="survival && controlMode === 'explore'">
-          <div v-if="combat.notice" class="scan-feedback" role="status">{{ t('mars.' + combat.notice) }}</div>
-          <div v-else-if="combat.canSupply" class="scan-button">E · {{ t('mars.resupply') }}</div>
-          <div v-else-if="rifle && !combat.ammo && !combat.reload" class="scan-button">{{ t(combat.reserve ? 'mars.reload_hint' : 'mars.empty_cells') }}</div>
+          <div v-if="combat.notice" class="scan-feedback" role="status">{{ combat.notice === 'enemy_down' ? worldText('enemy_down') : t('game.' + combat.notice) }}</div>
+          <div v-else-if="combat.canSupply" class="scan-button">E · {{ t('game.resupply') }}</div>
+          <div v-else-if="rifle && !combat.ammo && !combat.reload" class="scan-button">{{ t(combat.reserve ? 'game.reload_hint' : 'game.empty_cells') }}</div>
         </template>
-        <div v-if="showCompletionNotice" class="scan-feedback" role="status">{{ t('mars.data_uploaded') }}</div>
-        <div v-if="!isExpanded && controlMode === 'explore'" class="control-hint" :class="{ 'survival-hint': survival }">{{ t('mars.controls') }}</div>
+        <div v-if="showCompletionNotice" class="scan-feedback" role="status">{{ t('game.data_uploaded') }}</div>
+        <div v-if="!isExpanded && controlMode === 'explore'" class="control-hint" :class="{ 'survival-hint': survival }">{{ t('game.controls') }}</div>
       </div>
-      <section v-if="controlMode === 'paused'" class="pause-bar" :aria-label="t('mars.pause_title')">
-        <span role="status">{{ t('mars.pause_title') }}</span>
+      <section v-if="controlMode === 'paused'" class="pause-bar" :aria-label="t('game.pause_title')">
+        <span role="status">{{ t('game.pause_title') }}</span>
         <div class="action-row">
-          <button class="continue-button" @click="emit('continue')">{{ t('mars.continue') }}</button>
-          <button @click="choosingMode = true">{{ t('mars.switch_mode') }}</button>
-          <button @click="emit('exit')">{{ t('mars.return_orbit') }}</button>
+          <button class="continue-button" @click="emit('continue')">{{ t('game.continue') }}</button>
+          <button @click="choosingMode = true">{{ t('game.switch_mode') }}</button>
+          <button @click="emit('exit')">{{ t('game.return_orbit') }}</button>
         </div>
       </section>
       </template>
@@ -774,7 +752,7 @@ button:focus-visible, [role=button]:focus-visible { outline: 2px solid #a9e4ff; 
 .mode-name { display: flex; gap: 10px; align-items: center; font-size: 18px; font-weight: 600; padding: 16px 16px 7px; }
 .mode-name input { margin: 0; accent-color: var(--accent); width: 17px; height: 17px; cursor: pointer; }
 .mode-description { text-wrap: pretty; padding: 0 16px 17px; font-size: 13px; color: #c1cfd8; line-height: 1.55; }
-.crawler-alert { position: absolute; top: 16%; left: 50%; transform: translateX(-50%); padding: 10px 16px; background: #28170deb; border: 1px solid #f79352; color: #ffcb98; border-radius: 8px; text-align: center; }
+.enemy-alert { position: absolute; top: 16%; left: 50%; transform: translateX(-50%); padding: 10px 16px; background: #28170deb; border: 1px solid #f79352; color: #ffcb98; border-radius: 8px; text-align: center; }
 .survival-panel { background: #101921e8; border-color: #ff995c; font-variant-numeric: tabular-nums; }
 .survival-panel .value { margin: 0 0 18px; font-size: 16px; }
 .survival-panel .mission-section, .survival-panel .target-distance { margin-top: 14px; padding-top: 12px; }
@@ -814,7 +792,7 @@ progress::-moz-progress-bar { background: currentColor; }
 .bio-readout strong { display: block; font-size: 16px; color: #d7f6ff; margin-bottom: 4px; }
 .bio-readout span { color: #ffb484; }
 .bio-readout div { display: flex; justify-content: space-between; margin-top: 9px; }
-.crawler-alert, .scan-feedback, .scan-button, .control-hint, .base-world-marker { pointer-events: auto; }
+.enemy-alert, .scan-feedback, .scan-button, .control-hint, .base-world-marker { pointer-events: auto; }
 .survival-hint { max-width: 36vw; line-height: 1.6; }
 @media (max-width: 700px) {
   .expedition-actions:has(.survival-hint) { bottom: 104px; }
@@ -840,7 +818,7 @@ progress::-moz-progress-bar { background: currentColor; }
   .mode-name { font-size: 16px; padding-top: 10px; }
   .mode-description { font-size: 12px; padding-bottom: 12px; }
   .pause-bar .action-row { flex-wrap: wrap; }
-  .crawler-alert { top: auto; bottom: 22%; width: 75%; }
+  .enemy-alert { top: auto; bottom: 22%; width: 75%; }
 }
 .control-panel p { font-size: 13px; line-height: 1.8; white-space: pre-line; }
 .control-panel details { margin: 16px 0; }

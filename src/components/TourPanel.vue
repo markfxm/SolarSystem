@@ -6,6 +6,7 @@ import type { PlanetInfo } from '../types/planet'
 
 interface Props {
   planetName: string
+  canLand: boolean
 }
 
 const props = defineProps<Props>()
@@ -26,7 +27,7 @@ const radiusLabel = computed(() => t('info.radius'))
 const tempLabel = computed(() => t('info.temp'))
 const orbitLabel = computed(() => t('info.orbit'))
 const didYouKnowTitle = computed(() => t('info.did_you_know'))
-const landBtnLabel = computed(() => t('info.land_btn'))
+const landBtnLabel = computed(() => t('info.land_btn', { planet: t('planet.' + props.planetName) }))
 
 // Resize Logic
 const panelWidth = ref(280) // default width
@@ -108,7 +109,7 @@ onUnmounted(() => {
           </ul>
         </div>
 
-        <div v-if="planetName === 'mars'" class="actions-section">
+        <div v-if="canLand" class="actions-section">
           <button class="land-btn" @click="emit('land')">
             🚀 {{ landBtnLabel }}
           </button>

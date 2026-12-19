@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createMarsVehicle } from '../planets/Mars/MarsVehicle.js'
-import { createPlayerCollision } from '../planets/Mars/PlayerCollision.js'
+import { createVehicle } from '../game/vehicles/Vehicle.js'
+import { createPlayerCollision } from '../game/core/PlayerCollision.js'
 
 function setup() {
   const root = new THREE.Group(), rover = new THREE.Group(), camera = new THREE.PerspectiveCamera()
   root.add(rover)
   const collision = createPlayerCollision(), scanner = { visible: true }
-  const vehicle = createMarsVehicle(rover, camera, collision, () => 0, scanner)
+  const vehicle = createVehicle(rover, camera, collision, () => 0, scanner)
   camera.position.set(-4, 1.7, 0)
   return { root, rover, camera, collision, scanner, vehicle }
 }
