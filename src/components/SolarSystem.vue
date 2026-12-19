@@ -1,5 +1,5 @@
 <template>
-  <div class="solar-system-root">
+  <div class="solar-system-root" :class="{ 'survival-active': marsControlMode === 'explore' && marsSurface?.getCombatState() }">
     <div ref="container" class="three-container"></div>
 
     <template v-if="!isLoading && viewMode === 'solar'">
@@ -109,6 +109,9 @@
     <MarsHUD
       :isVisible="viewMode === 'mars'"
       :controlMode="marsControlMode"
+      :crawlerNotice="marsCrawlerNotice"
+      :combat="marsCombat"
+      @respawn="marsSurface?.respawn()"
       planetId="mars"
       :planetName="t('planet.mars')"
       :playerPos="marsPlayerPos"
@@ -120,7 +123,7 @@
       :vehicle="marsVehicle"
       :baseMarker="marsBaseMarker"
       @interact="marsSurface?.interact()"
-      @continue="marsSurface?.requestPointerLock()"
+      @continue="marsSurface?.resumeExploration($event)"
       @open-ui="marsSurface?.enterUi()"
       @exit="returnToOrbit"
       @clear-path="onClearMarsPath"
@@ -230,6 +233,8 @@ const marsBaseMarker = reactive({ x: 0, y: 0, visible: false })
 const marsVehicle = reactive({ mode: 'ON_FOOT', speed: 0, canEnter: false, exitBlocked: false })
 const marsMission = reactive({ stage: 'approach', progress: 0, discovered: false, completedCount: 0, paused: true })
 const marsControlMode = ref('ui')
+const marsCrawlerNotice = ref('')
+const marsCombat = reactive({ dead: false })
 const marsSignalPos = reactive({ x: 0, z: 0 })
 const marsPath = shallowRef([])
 const marsLanderPos = reactive({ x: 0, y: 0, z: -10 })
@@ -358,12 +363,13 @@ async function onLandOnMars(coords = null) {
   }
 
   viewMode.value = 'mars'
+  // Focusing the landing button in the sliding panel can scroll the whole viewport.
+  container.value.parentElement.scrollTo(0, 0)
   engine.setActiveScene(marsSurface.scene, marsSurface.camera)
   if (interactions) interactions.setEnabled(false)
 
   window.addEventListener('keydown', marsSurface.onKeyDown)
   window.addEventListener('keyup', marsSurface.onKeyUp)
-  window.addEventListener('mousemove', marsSurface.onMouseMove)
 
 
   cloudFadeIn.value = false
@@ -383,10 +389,6 @@ function returnToOrbit() {
   showCloudOverlay.value = true
   setTimeout(() => { cloudFadeIn.value = true }, 10)
 
-  if (document.exitPointerLock) {
-    document.exitPointerLock()
-  }
-
   setTimeout(() => {
     viewMode.value = 'solar'
     engine.setActiveScene()
@@ -394,7 +396,6 @@ function returnToOrbit() {
 
     window.removeEventListener('keydown', marsSurface.onKeyDown)
     window.removeEventListener('keyup', marsSurface.onKeyUp)
-    window.removeEventListener('mousemove', marsSurface.onMouseMove)
 
     // Clear exploration history when returning to orbit
     marsSurface.clearPath()
@@ -900,6 +901,8 @@ onMounted(async () => {
       }
     } else if (viewMode.value === 'mars' && marsSurface) {
       marsSurface.update(delta)
+      marsCrawlerNotice.value = marsSurface.getCrawlerNotice()
+      Object.assign(marsCombat, marsSurface.getCombatState() || { dead: false })
       Object.assign(marsVehicle, marsSurface.getVehicleState())
       Object.assign(marsMission, marsSurface.getMissionState())
       Object.assign(marsBaseMarker, marsSurface.getBaseMarker())
@@ -1037,7 +1040,6 @@ onUnmounted(() => {
   if (marsSurface) {
     window.removeEventListener('keydown', marsSurface.onKeyDown)
     window.removeEventListener('keyup', marsSurface.onKeyUp)
-    window.removeEventListener('mousemove', marsSurface.onMouseMove)
     marsSurface.dispose()
   }
 })
@@ -1052,6 +1054,9 @@ onUnmounted(() => {
   height: 100vh;
   overflow: hidden;
 }
+
+/* Keep the cursor hidden even in browsers that decline pointer lock. */
+.survival-active :deep(*) { cursor: none !important; }
 
 .three-container {
   width: 100%;

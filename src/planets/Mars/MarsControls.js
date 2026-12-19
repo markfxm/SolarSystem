@@ -1,62 +1,60 @@
-// Pointer Lock is an input device; only explicit pause/focus loss pauses the world.
+// Survival captures relative mouse input. Exploration keeps a free cursor.
 export function createMarsControls(element, onChange, doc = document, win = window) {
   let mode = 'ui'
-  let pending = false
+  let capture = false
+  let locked = false
   let disposed = false
   function setMode(next) {
+    if (disposed || mode === next) return
     mode = next
     onChange(next)
   }
   function release() {
+    capture = locked = false
     if (doc.pointerLockElement === element) doc.exitPointerLock()
   }
   function pause() {
-    pending = false
-    setMode('paused')
     release()
+    setMode('paused')
   }
   function enterUi() {
-    if (mode === 'paused' || disposed) return
-    pending = false
-    setMode('ui') // Record intent before the asynchronous unlock event.
+    if (mode === 'paused') return
     release()
+    setMode('ui')
   }
-  function changed() {
+  function lockChanged() {
     if (doc.pointerLockElement === element) {
-      if (disposed || !pending || doc.hidden || !doc.hasFocus()) {
-        release()
-        return
-      }
-      pending = false
-      setMode('explore')
-    } else if (doc.hidden || !doc.hasFocus() || mode === 'explore') {
-      // Browsers may consume Escape before dispatching keydown.
+      if (capture) locked = true
+      else release()
+    } else if (locked) {
+      // Escape may be consumed by the browser before keydown reaches the game.
       pause()
     }
   }
-  function failed() { pending = false }
-  function requestExplore() {
-    if (disposed || pending || mode === 'explore' || doc.hidden || !doc.hasFocus()) return
-    pending = true
+  function requestExplore(survival = false) {
+    if (disposed || doc.hidden || !doc.hasFocus()) return
+    setMode('explore')
+    if (!survival) return release()
+    if (capture) return
+    capture = true
+    // When capture is unavailable, CSS still hides the cursor and edge turning stays active.
     try {
-      element.requestPointerLock()?.then(() => {
-        if (disposed || mode === 'paused' && !pending) release()
-      }).catch(failed)
-    } catch { failed() }
+      element.requestPointerLock?.()?.then(() => {
+        if (!capture) release()
+      }).catch(() => {})
+    } catch { /* Some browsers reject the request synchronously. */ }
   }
   function visibilityChanged() { if (doc.hidden) pause() }
-  doc.addEventListener('pointerlockchange', changed)
-  doc.addEventListener('pointerlockerror', failed)
+  doc.addEventListener('pointerlockchange', lockChanged)
   doc.addEventListener('visibilitychange', visibilityChanged)
   win.addEventListener('blur', pause)
   return {
     get mode() { return mode },
     requestExplore, enterUi, pause,
     dispose() {
-      disposed = true
       pause()
-      doc.removeEventListener('pointerlockchange', changed)
-      doc.removeEventListener('pointerlockerror', failed)
+      disposed = true
+      doc.removeEventListener('pointerlockchange', lockChanged)
       doc.removeEventListener('visibilitychange', visibilityChanged)
       win.removeEventListener('blur', pause)
     },

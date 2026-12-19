@@ -7,111 +7,100 @@ function setup() {
   const doc = new EventTarget(), win = new EventTarget(), modes = []
   doc.hidden = false
   doc.hasFocus = () => true
-  let requests = 0
-  const element = { requestPointerLock() { requests++ } }
-  doc.exitPointerLock = () => { doc.pointerLockElement = null }
-  const controls = createMarsControls(element, mode => modes.push(mode), doc, win)
+  const element = { requestPointerLock() { doc.pointerLockElement = element; change() } }
   const change = () => doc.dispatchEvent(new Event('pointerlockchange'))
-  const lock = () => { controls.requestExplore(); doc.pointerLockElement = element; change() }
-  return { doc, win, element, controls, modes, change, lock, requests: () => requests }
+  doc.exitPointerLock = () => { doc.pointerLockElement = null; change() }
+  const controls = createMarsControls(element, mode => modes.push(mode), doc, win)
+  return { doc, win, controls, modes, element, change }
 }
 
-test('entry stays UI until lock succeeds; intentional unlock stays UI; close resumes only after success', () => {
-  const f = setup()
-  assert.equal(f.controls.mode, 'ui')
-  assert.equal(f.requests(), 0)
-  f.controls.requestExplore()
-  assert.equal(f.controls.mode, 'ui')
-  f.lock()
-  assert.equal(f.controls.mode, 'explore')
-  f.controls.enterUi(); f.change()
-  assert.equal(f.controls.mode, 'ui')
-  f.controls.requestExplore()
-  f.doc.dispatchEvent(new Event('pointerlockerror'))
-  assert.equal(f.controls.mode, 'ui')
-  f.lock()
-  assert.equal(f.controls.mode, 'explore')
-  f.controls.pause(); f.change()
-  assert.equal(f.controls.mode, 'paused')
-  f.lock()
-  assert.equal(f.controls.mode, 'explore')
-  f.controls.dispose()
+test('exploration starts immediately, with UI and pause independently resumable', () => {
+  const { controls, modes } = setup()
+  assert.equal(controls.mode, 'ui')
+  controls.requestExplore()
+  controls.enterUi()
+  controls.requestExplore()
+  controls.pause()
+  controls.enterUi()
+  controls.requestExplore()
+  assert.deepEqual(modes, ['explore', 'ui', 'explore', 'paused', 'explore'])
+  controls.dispose()
 })
 
-test('unexpected unlock, blur and hidden tab pause; focus restoration does not resume', () => {
-  for (const cause of ['unlock', 'blur', 'hidden']) {
-    const f = setup(); f.lock()
-    if (cause === 'unlock') { f.doc.pointerLockElement = null; f.change() }
-    if (cause === 'blur') f.win.dispatchEvent(new Event('blur'))
-    if (cause === 'hidden') { f.doc.hidden = true; f.doc.dispatchEvent(new Event('visibilitychange')) }
-    assert.equal(f.controls.mode, 'paused')
-    assert.equal(f.doc.pointerLockElement, null)
-    f.doc.hidden = false; f.doc.dispatchEvent(new Event('visibilitychange'))
-    assert.equal(f.controls.mode, 'paused')
-    f.controls.dispose()
-  }
+test('only survival locks the cursor and a browser unlock pauses play', () => {
+  const { controls, element, doc, win, modes } = setup()
+  controls.requestExplore(true)
+  assert.equal(doc.pointerLockElement, element)
+  controls.enterUi()
+  assert.equal(doc.pointerLockElement, null)
+  assert.equal(controls.mode, 'ui')
+  controls.requestExplore(true)
+  doc.exitPointerLock()
+  assert.equal(controls.mode, 'paused')
+  controls.requestExplore(true)
+  win.dispatchEvent(new Event('blur'))
+  assert.equal(doc.pointerLockElement, null)
+  controls.requestExplore()
+  assert.equal(doc.pointerLockElement, null)
+  assert.deepEqual(modes, ['explore', 'ui', 'explore', 'paused', 'explore', 'paused', 'explore'])
+  controls.dispose()
 })
 
-test('focus loss overrides UI intent and cancels a pending acquisition', () => {
-  const f = setup(); f.lock(); f.controls.enterUi()
-  f.win.dispatchEvent(new Event('blur')); f.change()
-  assert.equal(f.controls.mode, 'paused')
-  f.controls.requestExplore(); f.controls.pause()
-  f.doc.pointerLockElement = f.element; f.change()
-  assert.equal(f.controls.mode, 'paused')
-  assert.equal(f.doc.pointerLockElement, null)
-  f.controls.dispose()
-})
-
-test('opening UI while paused preserves pause until explicit resume succeeds', () => {
-  const f = setup(); f.lock(); f.controls.pause()
-  f.controls.enterUi(); f.change()
-  assert.equal(f.controls.mode, 'paused')
-  assert.equal(f.doc.pointerLockElement, null)
-  f.controls.requestExplore()
-  assert.equal(f.controls.mode, 'paused')
-  f.doc.pointerLockElement = f.element; f.change()
-  assert.equal(f.controls.mode, 'explore')
-  f.controls.dispose()
-})
-
-test('rejected and synchronous lock failures keep the previous mode and allow retry', async () => {
-  const f = setup()
-  f.element.requestPointerLock = () => { throw new Error('denied') }
-  f.controls.requestExplore()
-  assert.equal(f.controls.mode, 'ui')
-  f.element.requestPointerLock = () => Promise.reject(new Error('denied'))
-  f.controls.requestExplore()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(f.controls.mode, 'ui')
-  f.element.requestPointerLock = () => undefined
-  f.lock()
-  assert.equal(f.controls.mode, 'explore')
-  f.controls.dispose()
-})
-
-test('disposing releases the lock, cancels pending requests and removes listeners', () => {
-  const f = setup(); f.lock(); f.controls.dispose()
-  assert.equal(f.doc.pointerLockElement, null)
-  const count = f.modes.length
-  f.win.dispatchEvent(new Event('blur')); f.change()
-  f.doc.dispatchEvent(new Event('visibilitychange'))
-  f.controls.requestExplore()
-  assert.equal(f.modes.length, count)
-  assert.equal(f.requests(), 1)
-})
-
-test('a request completing after disposal cannot leave a captured cursor', async () => {
-  const f = setup()
+test('a late pointer lock cannot capture a pause menu or outlive the surface', async () => {
+  const { controls, element, doc, change } = setup()
   let resolve
-  f.element.requestPointerLock = () => new Promise(done => { resolve = done })
-  f.controls.requestExplore()
-  f.controls.dispose()
-  f.doc.pointerLockElement = f.element
+  element.requestPointerLock = () => new Promise(done => { resolve = done })
+  controls.requestExplore(true)
+  controls.pause()
+  doc.pointerLockElement = element
+  change()
+  assert.equal(doc.pointerLockElement, null)
   resolve()
-  await new Promise(done => setImmediate(done))
-  assert.equal(f.doc.pointerLockElement, null)
-  assert.equal(f.controls.mode, 'paused')
+  controls.requestExplore(true)
+  controls.dispose()
+  doc.pointerLockElement = element
+  resolve()
+  await Promise.resolve()
+  assert.equal(doc.pointerLockElement, null)
+  assert.equal(controls.mode, 'paused')
+})
+
+test('denied pointer lock keeps survival playable and retries on resume', async () => {
+  const { controls, doc, element } = setup()
+  const request = element.requestPointerLock
+  element.requestPointerLock = () => Promise.reject(new Error('denied'))
+  controls.requestExplore(true)
+  await Promise.resolve()
+  assert.equal(controls.mode, 'explore')
+  controls.pause()
+  element.requestPointerLock = request
+  controls.requestExplore(true)
+  assert.equal(doc.pointerLockElement, element)
+  controls.dispose()
+  assert.equal(doc.pointerLockElement, null)
+})
+
+test('focus loss and a hidden tab pause exploration until an explicit resume', () => {
+  const { controls, doc, win } = setup()
+  controls.requestExplore()
+  win.dispatchEvent(new Event('blur'))
+  doc.hasFocus = () => false
+  controls.requestExplore()
+  assert.equal(controls.mode, 'paused')
+  doc.hasFocus = () => true
+  controls.requestExplore()
+  assert.equal(controls.mode, 'explore')
+  doc.hidden = true
+  doc.dispatchEvent(new Event('visibilitychange'))
+  controls.requestExplore()
+  assert.equal(controls.mode, 'paused')
+  doc.hidden = false
+  doc.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(controls.mode, 'paused')
+  controls.requestExplore()
+  controls.dispose()
+  controls.requestExplore()
+  assert.equal(controls.mode, 'paused')
 })
 
 test('scan advances in UI, freezes in paused and resumes preserved progress', () => {
@@ -121,14 +110,14 @@ test('scan advances in UI, freezes in paused and resumes preserved progress', ()
     { id: 'signal01', position }, { id: 'signal02', position: { x: 100, z: 100 } },
   ], { x: 50, z: 50 }))
   const tick = delta => mission.update(delta, position, f.controls.mode !== 'paused')
-  f.lock(); tick(0); mission.interact(position); tick(1)
-  f.controls.enterUi(); f.change(); tick(1)
+  f.controls.requestExplore(); tick(0); mission.interact(position); tick(1)
+  f.controls.enterUi(); tick(1)
   assert.equal(mission.state.progress, 2 / 3)
   assert.equal(mission.state.paused, false)
   f.controls.pause(); tick(10)
   assert.equal(mission.state.progress, 2 / 3)
   assert.equal(mission.state.paused, true)
-  f.lock(); tick(1)
+  f.controls.requestExplore(); tick(1)
   assert.equal(mission.state.stage, 'return')
   f.controls.dispose()
 })

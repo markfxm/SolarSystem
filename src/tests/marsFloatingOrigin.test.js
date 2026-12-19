@@ -6,7 +6,7 @@ import { createPlayerCollision } from '../planets/Mars/PlayerCollision.js'
 
 // Exercise the real surface, geometry, streaming, mission and collision code.
 // Only browser audio, texture IO and GPU environment-map generation are stubbed.
-function surfaceFixture(t, spawnX, spawnZ) {
+function surfaceFixture(t, spawnX, spawnZ, element = new EventTarget()) {
   const previous = Object.fromEntries(['document', 'window', 'localStorage'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   const context = new Proxy({}, {
     get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
@@ -14,10 +14,8 @@ function surfaceFixture(t, spawnX, spawnZ) {
   })
   const doc = Object.assign(new EventTarget(), {
     createElement: () => ({ getContext: () => context }), hasFocus: () => true,
-    hidden: false, pointerLockElement: null,
-    exitPointerLock() { this.pointerLockElement = null },
+    hidden: false,
   })
-  const element = { requestPointerLock() { doc.pointerLockElement = element; doc.dispatchEvent(new Event('pointerlockchange')) } }
   globalThis.document = doc
   globalThis.window = Object.assign(new EventTarget(), { innerWidth: 1000, innerHeight: 800 })
   const saved = new Map()
@@ -45,6 +43,117 @@ function surfaceFixture(t, spawnX, spawnZ) {
   return surface
 }
 
+test('visible cursor turns on the canvas and edge turning stops over the HUD or on pause', t => {
+  const canvas = new EventTarget()
+  canvas.getBoundingClientRect = () => ({ left: 0, width: 1000 })
+  const surface = surfaceFixture(t, 0, 0, canvas)
+  const move = x => canvas.dispatchEvent(Object.assign(new Event('mousemove'), {
+    clientX: x, movementX: 12, movementY: 0,
+  }))
+  surface.resumeExploration()
+  move(500)
+  const center = surface.getPlayerYaw()
+  assert.ok(center < 0)
+  surface.update(0.02)
+  assert.equal(surface.getPlayerYaw(), center)
+  move(999)
+  const edge = surface.getPlayerYaw()
+  surface.update(0.02)
+  assert.ok(surface.getPlayerYaw() < edge)
+  canvas.dispatchEvent(new Event('mouseleave'))
+  const outside = surface.getPlayerYaw()
+  surface.update(0.02)
+  assert.equal(surface.getPlayerYaw(), outside)
+  surface.pause()
+  move(999)
+  assert.equal(surface.getPlayerYaw(), outside)
+})
+
+test('survival uses relative motion without edge drift and restores free look on switching modes', t => {
+  const canvas = new EventTarget()
+  const surface = surfaceFixture(t, 0, 0, canvas)
+  const change = () => document.dispatchEvent(new Event('pointerlockchange'))
+  canvas.requestPointerLock = () => { document.pointerLockElement = canvas; change() }
+  document.exitPointerLock = () => { document.pointerLockElement = null; change() }
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 })
+  const move = () => canvas.dispatchEvent(Object.assign(new Event('mousemove'), {
+    clientX: 999, clientY: 799, movementX: 10, movementY: 5,
+  }))
+  surface.resumeExploration('survival')
+  assert.equal(document.pointerLockElement, canvas)
+  move()
+  surface.update(0.1)
+  near(surface.getPlayerYaw(), -0.02)
+  near(surface.camera.rotation.x, -0.01)
+  surface.onKeyDown({ key: 'Escape' })
+  assert.equal(document.pointerLockElement, null)
+  move()
+  near(surface.getPlayerYaw(), -0.02)
+  surface.resumeExploration()
+  assert.equal(document.pointerLockElement, canvas)
+  surface.pause()
+  surface.resumeExploration('exploration')
+  assert.equal(document.pointerLockElement, null)
+  move()
+  surface.update(0.1)
+  assert.ok(surface.getPlayerYaw() < -0.04)
+})
+
+test('walking past the solar array in survival leads to a warned attack', t => {
+  const surface = surfaceFixture(t, 0, 0)
+  surface.resumeExploration('survival')
+  function walk(key, metres) {
+    surface.onKeyDown({ key })
+    for (let i = 0; i < metres * 8; i++) surface.update(1 / 64)
+    surface.onKeyUp({ key })
+  }
+  walk('w', 12)
+  walk('d', 14)
+  walk('w', 18)
+  walk('a', 4)
+  const notices = new Set()
+  for (let i = 0; i < 240; i++) {
+    surface.update(1 / 60)
+    notices.add(surface.getCrawlerNotice())
+  }
+  assert.ok(notices.has('crawler_wake'))
+  assert.ok(notices.has('crawler_dodge'))
+  assert.ok(notices.has('crawler_hit'))
+})
+
+test('only survival creates a crawler, retained on resume and rebuilt on teleport', t => {
+  const surface = surfaceFixture(t, 9000000, -9000000)
+  const findCrawler = () => surface.scene.getObjectByName('Basalt Crawler')
+  surface.resumeExploration()
+  assert.equal(findCrawler(), undefined)
+  surface.pause()
+  surface.resumeExploration('survival')
+  const crawler = findCrawler()
+  assert.ok(crawler)
+  surface.camera.position.copy(crawler.position).add(new THREE.Vector3(0, 1.7, 4))
+  surface.update(0.2)
+  assert.equal(surface.getCrawlerNotice(), 'crawler_wake')
+  surface.pause()
+  surface.update(5)
+  surface.resumeExploration()
+  assert.equal(findCrawler(), crawler)
+  surface.enterUi()
+  for (let i = 0; i < 10; i++) surface.update(0.2)
+  assert.equal(surface.getCrawlerNotice(), 'crawler_wake')
+  surface.resumeExploration()
+  const before = crawler.position.clone().add(originOf(surface))
+  surface.camera.position.x += 2500
+  surface.update(0)
+  assert.deepEqual(crawler.position.clone().add(originOf(surface)), before)
+  surface.teleport(-9000000, 9000000)
+  assert.equal(crawler.parent, null)
+  assert.ok(findCrawler())
+  assert.equal(surface.getCrawlerNotice(), '')
+  surface.pause()
+  surface.resumeExploration('exploration')
+  assert.equal(findCrawler(), undefined)
+})
+
 const chunks = surface => surface.scene.children.filter(object => object.userData.cx !== undefined)
 
 for (const coordinate of [-9000000, 9000000]) {
@@ -54,7 +163,7 @@ for (const coordinate of [-9000000, 9000000]) {
     const origin = surface.getPlayerPosition().clone().sub(surface.camera.position)
     const local = rover.getWorldPosition(new THREE.Vector3())
     surface.camera.position.copy(local).add(new THREE.Vector3(-4, 1.7, 0))
-    surface.requestPointerLock()
+    surface.resumeExploration()
     surface.onKeyDown({ key: 'e', repeat: false })
     assert.equal(surface.getVehicleState().mode, 'IN_VEHICLE')
     surface.onKeyDown({ key: 'e', repeat: true })
@@ -68,7 +177,7 @@ for (const coordinate of [-9000000, 9000000]) {
     const parked = rover.position.clone()
     surface.update(1)
     assert.deepEqual(rover.position, parked)
-    surface.requestPointerLock()
+    surface.resumeExploration()
     surface.onKeyDown({ key: 'e', repeat: false })
     assert.equal(surface.getVehicleState().mode, 'ON_FOOT')
     surface.teleport(-coordinate, -coordinate)
@@ -198,7 +307,7 @@ test('opposite distant POI teleports rebuild only the landing session and retain
     near(renderedTarget.x, target.x)
     near(renderedTarget.z, target.z)
     // Walk west into the upload terminal's collider in the actual surface loop.
-    surface.requestPointerLock()
+    surface.resumeExploration()
     surface.onKeyDown({ key: 'a' })
     for (let i = 0; i < 120; i++) surface.update(1 / 60)
     surface.onKeyUp({ key: 'a' })
@@ -235,7 +344,7 @@ test('returning across an origin shift regenerates identical chunks and complete
     assert.deepEqual(chunk.geometry.attributes.position.array, saved.terrain)
     assert.deepEqual(chunk.children[0].instanceMatrix.array, saved.rocks)
   }
-  surface.requestPointerLock()
+  surface.resumeExploration()
   surface.interact()
   surface.update(3)
   assert.equal(state.stage, 'return')
@@ -288,4 +397,124 @@ test('collision rebasing preserves sliding and owner removal across repeated pos
   collision.shiftOrigin(-2400, 0)
   collision.move(player, { x: 5, z: 0 }, () => 0)
   near(player.x, -2390)
+})
+
+test('scanner and PR-7 share an occluded reticle, with six uniform hits to shatter the crawler', t => {
+  const canvas = new EventTarget()
+  const surface = surfaceFixture(t, 0, 0, canvas)
+  surface.resumeExploration('survival')
+  const state = surface.getCombatState()
+  const crawler = surface.scene.getObjectByName('Basalt Crawler')
+  const camera = surface.camera
+  camera.position.copy(crawler.position).add(new THREE.Vector3(0, 1.7, 10))
+  settle(surface)
+  const aim = (x, y) => camera.lookAt(crawler.position.x + x, crawler.position.y + y, crawler.position.z)
+  const fire = () => canvas.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }))
+  const blocker = new THREE.Mesh(new THREE.BoxGeometry(3, 3, 1), new THREE.MeshBasicMaterial())
+  blocker.position.copy(camera.position)
+  blocker.position.z -= 4
+  surface.scene.add(blocker)
+  aim(0, 0.3)
+  surface.interact()
+  assert.equal(state.notice, 'no_life')
+  blocker.removeFromParent()
+  blocker.geometry.dispose()
+  blocker.material.dispose()
+  surface.interact()
+  surface.update(0)
+  assert.deepEqual([state.scan, state.scanHealth, state.scanDistance], ['dormant', 120, 10])
+  surface.onKeyDown({ key: '2' })
+  surface.update(0.4)
+  for (let shot = 1; shot <= 6; shot++) {
+    aim(shot % 2 ? 0 : 0.5, shot === 1 ? 0.25 : 0.43)
+    fire()
+    fire()
+    assert.equal(state.ammo, 20 - shot)
+    assert.ok(state.hitMarker > 0)
+    assert.equal(state.kills, shot < 6 ? 0 : 1)
+    surface.update(0.25)
+  }
+  assert.equal(crawler.parent, null)
+  assert.ok(surface.scene.getObjectByName('Basalt fragments'))
+  for (let i = 0; i < 20; i++) surface.update(0.1)
+  assert.equal(surface.scene.getObjectByName('Basalt fragments'), undefined)
+})
+
+test('PR-7 aim, pause, reload, terminal recharge and exploration cleanup', t => {
+  const canvas = new EventTarget()
+  const surface = surfaceFixture(t, 0, 0, canvas)
+  const click = button => canvas.dispatchEvent(Object.assign(new Event('mousedown'), { button }))
+  surface.resumeExploration('survival')
+  const state = surface.getCombatState()
+  surface.onKeyDown({ key: '2' })
+  surface.update(0.35)
+  click(2)
+  surface.update(0.2)
+  assert.ok(surface.camera.zoom > 1)
+  click(0)
+  surface.onKeyDown({ key: 'r' })
+  assert.equal(state.aiming, false)
+  surface.update(1.7)
+  click(0)
+  surface.pause()
+  surface.update(2)
+  click(0)
+  assert.deepEqual([state.ammo, state.reserve], [19, 60])
+  surface.resumeExploration()
+  surface.update(0.1)
+  assert.deepEqual([state.ammo, state.reserve], [20, 59])
+  setGlobalPlayer(surface, surface.getLanderPosition())
+  settle(surface)
+  assert.ok(state.canSupply)
+  surface.interact()
+  assert.deepEqual([state.ammo, state.reserve], [20, 60])
+  surface.pause()
+  surface.resumeExploration('exploration')
+  assert.equal(surface.getCombatState(), undefined)
+  assert.equal(surface.scene.getObjectByName('AURORA PR-7'), undefined)
+  assert.equal(surface.camera.zoom, 1)
+})
+
+test('claws drain armor first, death locks controls and respawn retains expedition progress', t => {
+  const canvas = new EventTarget()
+  const surface = surfaceFixture(t, 0, 0, canvas)
+  surface.resumeExploration('survival')
+  const state = surface.getCombatState()
+  const mission = surface.getMissionState()
+  const spawn = surface.camera.position.clone()
+  const crawler = surface.scene.getObjectByName('Basalt Crawler')
+  setGlobalPlayer(surface, mission.activeTarget.position.clone().add(new THREE.Vector3(6, 1.7, 0)))
+  settle(surface)
+  surface.interact()
+  surface.update(3)
+  setGlobalPlayer(surface, surface.getLanderPosition().clone().add(new THREE.Vector3(2, 1.7, 1)))
+  surface.update(0)
+  surface.interact()
+  assert.equal(mission.completedCount, 1)
+  surface.onKeyDown({ key: '2' })
+  surface.update(0.4)
+  canvas.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }))
+  assert.equal(state.ammo, 19)
+  // Return to the same point after each knockback to stay inside the patrol radius.
+  const target = crawler.position.clone().add(new THREE.Vector3(0, 1.7, 2.5))
+  for (let strike = 1; strike <= 10; strike++) {
+    surface.camera.position.copy(target)
+    const total = state.health + state.armor
+    for (let i = 0; i < 50 && total === state.health + state.armor; i++) surface.update(0.1)
+    assert.equal(state.armor, Math.max(0, 50 - strike * 15))
+    assert.equal(state.health, Math.min(100, 150 - strike * 15))
+    assert.equal(state.dead, strike === 10)
+  }
+  const time = state.seconds
+  surface.resumeExploration()
+  surface.update(2)
+  assert.equal(state.seconds, time)
+  surface.respawn()
+  const fresh = surface.getCombatState()
+  assert.deepEqual([fresh.health, fresh.armor, fresh.dead, fresh.ammo, fresh.reserve], [100, 50, false, 20, 60])
+  assert.equal(surface.getMissionState(), mission)
+  assert.equal(mission.completedCount, 1)
+  assert.equal(mission.scanTarget.id, 'signal02')
+  assert.equal(surface.camera.position.distanceTo(spawn), 0)
+  assert.notEqual(surface.scene.getObjectByName('Basalt Crawler'), crawler)
 })

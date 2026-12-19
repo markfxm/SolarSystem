@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { createMarsCombat } from './MarsCombat.js'
 import { createMarsVehicle } from './MarsVehicle.js'
 import { createMarsControls } from './MarsControls.js'
 import { createMarsExplorationPath } from './MarsExplorationPath.js'
@@ -150,32 +151,42 @@ export function createMarsSurface(renderer, options = {}) {
   windFilter.frequency.setValueAtTime(400, ctx.currentTime)
   wind.setFilter(windFilter)
 
-  // Footsteps (Simple procedural "thump")
-  const footsteps = new Set()
-  function playFootstep() {
+  // Short synthesized effects share the same pause and disposal lifecycle.
+  const effects = new Set()
+  const envelopes = {
+    step: ['sine', 120, 40, 0.1, 0.1, 200],
+    pulse: ['sawtooth', 1100, 70, 0.17, 0.16, 2200],
+    impact: ['triangle', 210, 34, 0.26, 0.38, 700],
+    fracture: ['sawtooth', 320, 23, 0.44, 0.22, 660],
+    heartbeat: ['sine', 92, 48, 0.24, 0.20, 170],
+    scan: ['sine', 560, 960, 0.17, 0.06, 1250],
+    eject: ['square', 430, 120, 0.13, 0.05, 850],
+    insert: ['triangle', 150, 690, 0.12, 0.12, 1250],
+  }
+  function sound(name) {
+    const [wave, from, to, duration, volume, cutoff] = envelopes[name]
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
     const filter = ctx.createBiquadFilter()
 
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(120, ctx.currentTime) // Lower starting frequency
-    osc.frequency.exponentialRampToValueAtTime(40, ctx.currentTime + 0.1)
-
-    gain.gain.setValueAtTime(0.1, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1)
-
+    osc.type = wave
+    osc.frequency.setValueAtTime(from, ctx.currentTime)
+    osc.frequency.exponentialRampToValueAtTime(to, ctx.currentTime + duration)
+    gain.gain.setValueAtTime(volume, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration)
     filter.type = 'lowpass'
-    filter.frequency.setValueAtTime(200, ctx.currentTime) // Muffled footstep
+    filter.frequency.setValueAtTime(cutoff, ctx.currentTime)
 
     osc.connect(gain)
     gain.connect(filter)
     filter.connect(ctx.destination)
-    const stop = () => { osc.stop(); osc.disconnect(); gain.disconnect(); filter.disconnect(); footsteps.delete(stop) }
-    footsteps.add(stop)
-    osc.onended = () => { osc.disconnect(); gain.disconnect(); filter.disconnect(); footsteps.delete(stop) }
+    const release = () => { osc.disconnect(); gain.disconnect(); filter.disconnect(); effects.delete(stop) }
+    const stop = () => { osc.stop(); release() }
+    effects.add(stop)
+    osc.onended = release
 
     osc.start()
-    osc.stop(ctx.currentTime + 0.1)
+    osc.stop(ctx.currentTime + duration)
   }
 
   const ambientLight = new THREE.HemisphereLight(0xd4deed, 0xab7656, 2.15)
@@ -642,6 +653,16 @@ export function createMarsSurface(renderer, options = {}) {
   let expedition = createMarsExpedition(scene, camera, getH, spawnX, spawnZ, collision, origin)
   vehicle = createMarsVehicle(expedition.rover, camera, collision, getLocalH, expedition.scanner)
   let landscape = createMarsLandscape(scene, getMeshHeight, spawnX, spawnZ, rockMat, collision, origin)
+  let combat = null
+  function startSurvival() {
+    combat?.dispose()
+    combat = createMarsCombat({
+      scene, camera, scanner: expedition.scanner, rockMaterial: rockMat, collision, sound,
+      home: { x: spawnX + 4 - origin.x, z: spawnZ - 50 - origin.z },
+      base: expedition.baseTarget.clone().sub(origin),
+      ground: (x, z) => getMeshHeight(x + origin.x, z + origin.z),
+    })
+  }
   const landerPos = expedition.baseTarget.clone()
   camera.position.set(landerPos.x + 10 - origin.x, getH(landerPos.x + 10, landerPos.z) + 1.7, landerPos.z - origin.z)
   let mission = createMarsMission(createMarsMissionDefinitions(expedition.signals, landerPos))
@@ -661,8 +682,12 @@ export function createMarsSurface(renderer, options = {}) {
       pitch = 0
       return
     }
-    if (!mission.interact(getPlayerPosition())) return
-    ctx.resume().catch(() => {})
+    if (mission.interact(getPlayerPosition())) {
+      if (mission.state.stage === 'scanning') combat?.equip('scanner')
+      ctx.resume().catch(() => {})
+    } else if (mission.state.stage !== 'scanning') {
+      combat?.interact()
+    }
   }
   function updateScanTone(active) {
     if (!active) { stopScanTone(); return }
@@ -701,6 +726,7 @@ export function createMarsSurface(renderer, options = {}) {
     }
     expedition.shiftOrigin(dx, dz)
     landscape.shiftOrigin(dx, dz)
+    combat?.shiftOrigin(dx, dz)
     collision.shiftOrigin(dx, dz)
     for (let i = 0; i < particlePos.length; i += 3) {
       particlePos[i] -= dx; particlePos[i + 2] -= dz
@@ -711,7 +737,7 @@ export function createMarsSurface(renderer, options = {}) {
   }
 
   // Controls state
-  const keys = { w: false, a: false, s: false, d: false }
+  const keys = { w: false, a: false, s: false, d: false, shift: false }
   let yaw = 0
   let pitch = 0
 
@@ -723,13 +749,15 @@ export function createMarsSurface(renderer, options = {}) {
   const _vAxisY = new THREE.Vector3(0, 1, 0);
 
   let stepTimer = 0
+  let edgeTurn = 0, edgePitch = 0
+  const pitchLimit = Math.PI / 2.1
   const controls = createMarsControls(renderer.domElement, mode => {
     clearKeys()
     stepTimer = 0
     mission.state.paused = mode === 'paused'
     if (mode === 'paused') {
       stopScanTone()
-      for (const stop of footsteps) stop()
+      for (const stop of effects) stop()
       if (wind.isPlaying) wind.stop()
     }
     options.onControlModeChange?.(mode)
@@ -748,12 +776,14 @@ export function createMarsSurface(renderer, options = {}) {
     vehicle.update(delta, keys, controls.mode === 'explore')
     const onFoot = vehicle.state.mode === 'ON_FOOT'
     if (onFoot) {
+    yaw -= edgeTurn * Math.min(delta, 0.1) * 1.8
+    pitch = THREE.MathUtils.clamp(pitch - edgePitch * Math.min(delta, 0.1), -pitchLimit, pitchLimit)
     camera.rotation.order = 'YXZ'
     camera.rotation.y = yaw
     camera.rotation.x = pitch
 
     if (controls.mode !== 'explore') clearKeys()
-    const speed = 8.0
+    const speed = combat && keys.shift && !combat.state.aiming ? 12 : 8
     const moveZ = Number(keys.w) - Number(keys.s)
     const moveX = Number(keys.d) - Number(keys.a)
 
@@ -772,7 +802,7 @@ export function createMarsSurface(renderer, options = {}) {
 
       stepTimer += delta
       if (stepTimer > 10.0 / speed) { // Adjusted frequency for higher speed
-        playFootstep()
+        sound('step')
         stepTimer = 0
       }
     } else {
@@ -797,6 +827,13 @@ export function createMarsSurface(renderer, options = {}) {
     }
 
     }
+    if (combat && controls.mode === 'explore') {
+      combat.update(delta, onFoot, onFoot ? camera.position : vehicle.getPosition())
+      if (combat.state.dead) {
+        controls.pause()
+        return
+      }
+    }
     rebaseOrigin()
     mission.update(delta, getPlayerPosition(), onFoot)
     updateScanTone(mission.state.stage === 'scanning')
@@ -806,13 +843,20 @@ export function createMarsSurface(renderer, options = {}) {
   }
 
   function clearKeys() {
+    stopEdgeTurn()
+    combat?.releaseAim()
     vehicle?.clearInput()
     for (const key of Object.keys(keys)) keys[key] = false
   }
   function onKeyDown(e) {
     if (e.key === 'Escape') { controls.pause(); return }
     if (controls.mode !== 'explore' || e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-    if (e.key.toLowerCase() === 'e' && !e.repeat) interact()
+    if (!e.repeat) {
+      if (e.key.toLowerCase() === 'e') interact()
+      else if (vehicle.state.mode === 'ON_FOOT' && mission.state.stage !== 'scanning') {
+        combat?.keyDown(e.key.toLowerCase())
+      }
+    }
     const key = ({ ArrowUp: 'w', ArrowDown: 's', ArrowLeft: 'a', ArrowRight: 'd' })[e.key] || e.key.toLowerCase()
     if (e.key.startsWith('Arrow')) e.preventDefault()
     if (keys.hasOwnProperty(key)) keys[key] = true
@@ -829,15 +873,69 @@ export function createMarsSurface(renderer, options = {}) {
       vehicle.steerMouse(e.movementX || 0)
       return
     }
-    const sensitivity = 0.002
+    const sensitivity = combat?.state.aiming ? 0.00135 : 0.002
     yaw -= (e.movementX || 0) * sensitivity
-    pitch -= (e.movementY || 0) * sensitivity
-    pitch = Math.max(-Math.PI / 2.1, Math.min(Math.PI / 2.1, pitch))
+    pitch = THREE.MathUtils.clamp(pitch - (e.movementY || 0) * sensitivity, -pitchLimit, pitchLimit)
+    // Locked mouse events retain the screen coordinates from before capture.
+    if (document.pointerLockElement === renderer.domElement) return stopEdgeTurn()
+    // Continue turning at the horizontal edges so a free cursor can turn a full circle.
+    const rect = renderer.domElement.getBoundingClientRect()
+    const edgeWidth = Math.min(rect.width * 0.05, 42)
+    const x = e.clientX - rect.left
+    edgeTurn = THREE.MathUtils.smoothstep(x, rect.width - edgeWidth, rect.width)
+      - (1 - THREE.MathUtils.smoothstep(x, 0, edgeWidth))
+    // A free cursor can reach the viewport edge before the sight reaches a nearby crawler.
+    if (combat && rect.height) {
+      const y = e.clientY - rect.top
+      const edge = Math.min(rect.height * 0.04, 28)
+      edgePitch = THREE.MathUtils.smoothstep(y, rect.height - edge, rect.height)
+        - (1 - THREE.MathUtils.smoothstep(y, 0, edge))
+    }
   }
 
-  function requestPointerLock() {
+  function canUseTool() {
+    return combat && controls.mode === 'explore' && vehicle.state.mode === 'ON_FOOT' && mission.state.stage !== 'scanning'
+  }
+  function onMouseDown(event) {
+    if (canUseTool()) combat.mouseDown(event.button)
+  }
+  function onMouseUp(event) {
+    if (event.button === 2) combat?.releaseAim()
+  }
+  function onContextMenu(event) {
+    if (canUseTool()) event.preventDefault()
+  }
+  renderer.domElement.addEventListener('mousedown', onMouseDown)
+  renderer.domElement.addEventListener('contextmenu', onContextMenu)
+  window.addEventListener('mouseup', onMouseUp)
+  function stopEdgeTurn() { edgeTurn = edgePitch = 0 }
+  renderer.domElement.addEventListener('mousemove', onMouseMove)
+  renderer.domElement.addEventListener('mouseleave', stopEdgeTurn)
+
+  function resumeExploration(mode) {
+    if (combat?.state.dead) return
+    if (mode === 'survival' && !combat) startSurvival()
+    if (mode === 'exploration' && combat) {
+      combat.dispose()
+      combat = null
+      expedition.scanner.visible = vehicle.state.mode === 'ON_FOOT'
+    }
     ctx.resume().catch(() => {})
-    controls.requestExplore()
+    controls.requestExplore(!!combat)
+  }
+
+  function respawn() {
+    if (!combat?.state.dead) return
+    // Keep the expedition and its mission progress. The rover may now occupy the original spawn.
+    camera.position.copy(landerPos).sub(origin)
+    camera.position.x += 10
+    camera.position.y = getLocalH(camera.position.x, camera.position.z) + 1.7
+    collision.move(camera.position, _vMove.set(0, 0, 0), getLocalH)
+    yaw = pitch = 0
+    camera.rotation.set(0, 0, 0, 'YXZ')
+    expedition.scanner.visible = true
+    startSurvival()
+    resumeExploration()
   }
 
   const markerPosition = new THREE.Vector3()
@@ -857,12 +955,14 @@ export function createMarsSurface(renderer, options = {}) {
     scene,
     camera,
     getVehicleState: () => vehicle.state,
+    getCrawlerNotice: () => combat?.notice || '',
+    getCombatState: () => combat?.state,
+    respawn,
     getPlayerYaw: () => vehicle.state.mode === 'IN_VEHICLE' ? expedition.rover.rotation.y + Math.PI : yaw,
     update,
     onKeyDown,
     onKeyUp,
-    onMouseMove,
-    requestPointerLock,
+    resumeExploration,
     enterUi: controls.enterUi,
     pause: controls.pause,
     getExplorationPath: () => explorationPath.points,
@@ -890,6 +990,7 @@ export function createMarsSurface(renderer, options = {}) {
       _groundCache.x = Infinity;
       landerPos.copy(expedition.baseTarget);
       camera.position.set(landerPos.x + 10 - origin.x, getH(landerPos.x + 10, landerPos.z) + 1.7, landerPos.z - origin.z);
+      if (combat) startSurvival()
       // A new landing uses a new frame; keep dust near the new camera immediately.
       for (let i = 0; i < particlePos.length; i += 3) {
         particlePos[i] = camera.position.x + (Math.random() - 0.5) * initialRange;
@@ -906,8 +1007,14 @@ export function createMarsSurface(renderer, options = {}) {
       updateChunks();
     },
     dispose: () => {
+      renderer.domElement.removeEventListener('mousedown', onMouseDown)
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu)
+      window.removeEventListener('mouseup', onMouseUp)
+      renderer.domElement.removeEventListener('mousemove', onMouseMove)
+      renderer.domElement.removeEventListener('mouseleave', stopEdgeTurn)
       controls.dispose()
       vehicle.dispose()
+      combat?.dispose()
       collision.clear()
       expedition.dispose()
       landscape.dispose()
