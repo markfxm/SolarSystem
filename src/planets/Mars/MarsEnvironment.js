@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js'
 
 // Seeded detail keeps the same site stable across frame updates and revisits.
 export function marsRandom(seed = 71) {
@@ -18,8 +19,9 @@ export function createRockGeometry(detail = 2, seed = 1) {
     // Continuous deformation preserves shared edges and avoids cracked triangles.
     const shape = 1 + 0.18 * Math.sin(x * 6 + seed) * Math.cos(z * 5 - seed) + 0.12 * Math.sin(y * 9 + x * 4)
     position.setXYZ(i, x * shape, y * shape * 0.72, z * shape)
-    const strata = 0.78 + 0.14 * Math.sin(y * 18 + x * 4) + 0.08 * Math.cos(z * 13)
-    tone.setRGB(strata, strata * 0.91, strata * 0.83)
+    const strata = 0.74 + 0.14 * Math.sin(y * 18 + x * 4) + 0.08 * Math.cos(z * 13)
+    const dust = THREE.MathUtils.smoothstep(y + x * 0.23, 0.15, 0.95)
+    tone.setRGB(strata + dust * 0.54, strata + dust * 0.11, strata * 0.97)
     tone.toArray(color, i * 3)
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3))
@@ -111,26 +113,34 @@ export function createMarsLandscape(scene, getHeight, x, z, rockMaterial, collis
   const baseY = getHeight(x, z)
   const geometries = []
   const materials = []
+  const erosion = new ImprovedNoise()
   // Three eroded ridgelines, each with a different silhouette and atmospheric value.
   for (let layer = 0; layer < 3; layer++) {
     const radius = 340 + layer * 240
-    const segments = 360
+    const segments = layer === 0 ? 720 : 360
     const rows = 40
-    const vertices = [], colors = [], indices = []
+    const vertices = [], colors = [], uvs = [], indices = []
     const color = new THREE.Color()
     for (let row = 0; row <= rows; row++) {
       const v = row / rows
       for (let i = 0; i <= segments; i++) {
         const angle = i / segments * Math.PI * 2
-        const ridge = 36 + 24 * Math.sin(angle * 7 + layer * 3) ** 2 + 45 * Math.sin(angle * 3 - layer) ** 4
-        const serration = 4 * Math.sin(angle * 37 + layer) + 2 * Math.sin(angle * 71)
+        const sx = Math.sin(angle), sz = -Math.cos(angle)
+        // Sample around a circle so the gullies join across the panorama seam.
+        const massif = erosion.noise(sx * 4, sz * 4, layer + 0.4)
+        const gully = erosion.noise(sx * 23, sz * 23, layer + v * 1.6)
+        const rubble = erosion.noise(sx * 81, sz * 81, v * 13)
+        const ridge = Math.min(79, 54 + massif * 87 + gully * 10) + rubble * 4
         const sunAngle = Math.atan2(Math.sin(angle + 0.13), Math.cos(angle + 0.13))
         const valley = 1 - 0.7 * Math.exp(-(sunAngle * sunAngle) / 0.1)
-        const elevation = Math.sin(v * Math.PI) ** 1.8 * (ridge + serration) * (1 + layer * 0.45) * valley
-        const r = radius + (v - 0.5) * 230
-        vertices.push(x + Math.sin(angle) * r, baseY - 12 + elevation, z - Math.cos(angle) * r)
-        const band = 0.8 + 0.06 * Math.sin(elevation * 0.44) + 0.04 * Math.sin(angle * 48 + v * 10)
-        color.setRGB(band, band * 0.86, band * 0.73)
+        const profile = Math.sin(v * Math.PI) ** 2
+        const ledge = THREE.MathUtils.smoothstep(profile + gully * 0.15, 0.64, 0.81)
+        const elevation = (profile * 0.66 + ledge * 0.34) * ridge * (1 + layer * 0.55) * valley
+        const r = radius + (v - 0.5) * 230 + massif * 46 + gully * 14
+        vertices.push(x + sx * r, baseY - 12 + elevation, z + sz * r)
+        uvs.push(i / segments * 36, v * 7 + elevation * 0.025)
+        const band = 0.84 + 0.12 * Math.sin(elevation * 0.39 + massif * 4) + rubble * 0.32 - ledge * 0.13
+        color.setRGB(band, band * 0.93, band * 0.85)
         colors.push(color.r, color.g, color.b)
         if (row < rows && i < segments) {
           const a = row * (segments + 1) + i, b = a + segments + 1
@@ -141,37 +151,56 @@ export function createMarsLandscape(scene, getHeight, x, z, rockMaterial, collis
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
     geometry.setIndex(indices); geometry.computeVertexNormals()
-    const material = new THREE.MeshStandardMaterial({ color: [0x79452f, 0x975e49, 0xa36e5a][layer], roughness: 1, vertexColors: true, side: THREE.DoubleSide })
+    const material = new THREE.MeshStandardMaterial({
+      color: [0x865745, 0x895d50, 0x9b7062][layer], roughness: 1, vertexColors: true, side: THREE.DoubleSide,
+      normalMap: rockMaterial.normalMap, normalScale: new THREE.Vector2(0.75, 0.75),
+    })
     const mesh = new THREE.Mesh(geometry, material)
     mesh.receiveShadow = true
     root.add(mesh); geometries.push(geometry); materials.push(material)
   }
   // Dense near-ground scatter is instanced; large outcrops frame the walking corridor.
-  for (let variant = 0; variant < 4; variant++) {
-    const geometry = createRockGeometry(variant === 0 ? 3 : 1, variant + 5)
+  const basalt = new THREE.Color(0xabb2bd), ochre = new THREE.Color(0xffcec0)
+  for (const { name, detail, seed, count, cluster, spread, minSize, sizeRange } of [
+    { name: 'Outcrops', detail: 3, seed: 5, count: 16, spread: 105, minSize: 0.7, sizeRange: 2.4 },
+    { name: 'Stones', detail: 1, seed: 6, count: 480, cluster: 4, spread: 8, minSize: 0.07, sizeRange: 0.24 },
+    { name: 'Gravel', detail: 0, seed: 7, count: 2800, cluster: 14, spread: 3, minSize: 0.014, sizeRange: 0.067 },
+  ]) {
+    const outcrop = !cluster
+    const geometry = createRockGeometry(detail, seed)
     geometries.push(geometry)
-    const count = variant === 0 ? 16 : 180
     const mesh = new THREE.InstancedMesh(geometry, rockMaterial, count)
+    mesh.name = name
     const dummy = new THREE.Object3D()
+    const tint = new THREE.Color()
+    let patchX = 0, patchZ = 0
     for (let i = 0; i < count; i++) {
+      if (!outcrop && i % cluster === 0) {
+        // Dense scree near camp, sparser pockets along the way to the survey sites.
+        const nearCamp = i < count * 0.58
+        patchX = (random() - 0.5) * (nearCamp ? 52 : 112)
+        patchZ = nearCamp ? -17 + (random() - 0.68) * 58 : -45 - random() * 90
+      }
       const angle = random() * Math.PI * 2
-      const radius = 3 + random() ** 0.6 * 105
-      let dx = Math.sin(angle) * radius, dz = Math.cos(angle) * radius
-      if (variant === 0 && Math.abs(dx) < 10 && dz < 0) dx += dx < 0 ? -15 : 15
-      const scale = variant === 0 ? 0.7 + random() * 2.4 : 0.025 + random() ** 2 * 0.3
+      const radius = outcrop ? 3 + random() ** 0.6 * spread : random() * spread
+      let dx = patchX + Math.sin(angle) * radius, dz = patchZ + Math.cos(angle) * radius
+      if (outcrop && Math.abs(dx) < 10 && dz < 0) dx += dx < 0 ? -15 : 15
+      const scale = minSize + (outcrop ? random() : random() ** 2) * sizeRange
       dummy.position.set(x + dx, getHeight(x + dx, z + dz) + scale * 0.16, z + dz)
-      dummy.rotation.set(random(), random() * 6.28, random() * 0.6)
-      dummy.scale.set(scale * (1 + random()), scale, scale * (0.8 + random()))
+      dummy.rotation.set(random() * (outcrop ? 1 : 0.45), random() * 6.28, random() * 0.6)
+      dummy.scale.set(scale * (1 + random() * (outcrop ? 1 : 0.4)), scale, scale * (0.8 + random()))
       dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix)
-      if (collision && variant === 0) {
+      if (collision && outcrop) {
         if (!geometry.boundingBox) geometry.computeBoundingBox()
         const bounds = geometry.boundingBox.clone().applyMatrix4(dummy.matrix)
         removeColliders.push(collision.addBox(bounds.min, bounds.max))
       }
-      mesh.setColorAt(i, new THREE.Color().setScalar(0.65 + random() * 0.5))
+      tint.lerpColors(basalt, ochre, random())
+      mesh.setColorAt(i, tint)
     }
-    mesh.castShadow = variant === 0
+    mesh.castShadow = true
     mesh.receiveShadow = true
     root.add(mesh)
   }

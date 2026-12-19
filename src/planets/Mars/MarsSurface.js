@@ -105,7 +105,7 @@ export function createMarsSurface(renderer, options = {}) {
 
   const explorationPath = createMarsExplorationPath(localStorage)
   const clearPath = () => explorationPath.clear(getPlayerPosition())
-  scene.fog = new THREE.FogExp2(0xb67e61, 0.00155)
+  scene.fog = new THREE.FogExp2(0xe6b892, 0.00195)
 
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 5000)
   // Optimization: Enable Layer 1 so decorative/interactive elements (POIs, etc.) remain visible
@@ -178,15 +178,17 @@ export function createMarsSurface(renderer, options = {}) {
     osc.stop(ctx.currentTime + 0.1)
   }
 
-  const ambientLight = new THREE.HemisphereLight(0xb7c9dc, 0x78472e, 1.7)
+  const ambientLight = new THREE.HemisphereLight(0xd4deed, 0xab7656, 2.15)
   scene.add(ambientLight)
 
   // Sky Dome
+  const sunDirection = new THREE.Vector3(-0.12, 0.27, -1).normalize()
   const skyGeo = new THREE.SphereGeometry(4000, 32, 32)
   const skyMat = new THREE.ShaderMaterial({
     uniforms: {
-      topColor: { value: new THREE.Color(0x352e37) },
-      bottomColor: { value: new THREE.Color(0xc57343) },
+      sunDirection: { value: sunDirection },
+      topColor: { value: new THREE.Color(0x534e55) },
+      bottomColor: { value: new THREE.Color(0xffc397) },
     },
     vertexShader: `
       varying vec3 vWorldPosition;
@@ -199,6 +201,7 @@ export function createMarsSurface(renderer, options = {}) {
     fragmentShader: `
       uniform vec3 topColor;
       uniform vec3 bottomColor;
+      uniform vec3 sunDirection;
       varying vec3 vWorldPosition;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
@@ -208,13 +211,13 @@ export function createMarsSurface(renderer, options = {}) {
       void main() {
         vec3 dir = normalize(vWorldPosition - cameraPosition);
         float h = max(dir.y, 0.0);
-        vec3 color = mix(bottomColor, topColor, smoothstep(0.0, 0.85, h));
-        float lightAngle = max(dot(dir, normalize(vec3(-0.12, 0.16, -0.9))), 0.0);
-        color += vec3(0.6, 0.25, 0.06) * pow(lightAngle, 16.0);
-        color += vec3(0.9, 0.5, 0.17) * pow(lightAngle, 180.0);
+        vec3 color = mix(topColor, bottomColor, exp(-3.6 * h));
+        float lightAngle = max(dot(dir, sunDirection), 0.0);
+        color += vec3(0.54, 0.37, 0.23) * pow(lightAngle, 14.0);
+        color += vec3(1.15, 1.05, 0.91) * pow(lightAngle, 155.0);
         vec2 cloudUv = dir.xz / max(dir.y + 0.35, 0.08);
         float clouds = noise(cloudUv * 4.0) * 0.55 + noise(cloudUv * 12.0) * 0.3 + noise(cloudUv * 32.0) * 0.15;
-        color = mix(color, color * vec3(0.65,0.66,0.7), smoothstep(0.48,0.8,clouds) * smoothstep(0.01,0.3,h) * 0.48);
+        color *= 1.0 - 0.085 * smoothstep(0.48,0.8,clouds) * smoothstep(0.01,0.3,h);
         gl_FragColor = vec4(color, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -232,19 +235,19 @@ export function createMarsSurface(renderer, options = {}) {
   scene.environmentIntensity = 0.45
   pmrem.dispose()
 
-  const sunLight = new THREE.DirectionalLight(0xffc38d, 3.3)
-  sunLight.position.set(100, 200, 100)
+  const sunLight = new THREE.DirectionalLight(0xffdfba, 4.1)
   sunLight.castShadow = true
   sunLight.shadow.mapSize.width = 2048
   sunLight.shadow.mapSize.height = 2048
   // Improve shadow frustum for better near-player details
   sunLight.shadow.camera.left = -65
   sunLight.shadow.camera.right = 65
-  sunLight.shadow.camera.top = 65
-  sunLight.shadow.camera.bottom = -65
-  sunLight.shadow.camera.far = 1000
-  sunLight.shadow.normalBias = 0.035
-  sunLight.shadow.bias = -0.00015
+  // At a low sun angle the ground projects into a narrow vertical band.
+  sunLight.shadow.camera.top = 32
+  sunLight.shadow.camera.bottom = -32
+  sunLight.shadow.camera.far = 460
+  sunLight.shadow.normalBias = 0.009
+  sunLight.shadow.bias = -0.000035
   sunLight.shadow.radius = 3
   scene.add(sunLight)
   scene.add(sunLight.target)
@@ -253,14 +256,14 @@ export function createMarsSurface(renderer, options = {}) {
   const groundTextures = ['diffuse', 'nor_gl', 'rough'].map(name => {
     const texture = textureLoader.load(`/mars/${name}.jpg`)
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping
-    texture.repeat.set(80, 80)
+    texture.repeat.set(160, 160)
     texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
     if (name === 'diffuse') texture.colorSpace = THREE.SRGBColorSpace
     return texture
   })
   const terrainMaterial = new THREE.MeshStandardMaterial({
     map: groundTextures[0], normalMap: groundTextures[1], roughnessMap: groundTextures[2],
-    normalScale: new THREE.Vector2(0.85, 0.85), color: 0xd57550, roughness: 1, metalness: 0,
+    normalScale: new THREE.Vector2(0.6, 0.6), color: 0xffac79, roughness: 1, metalness: 0,
   })
 
   const chunkMeshPool = []
@@ -321,6 +324,18 @@ export function createMarsSurface(renderer, options = {}) {
 
   // Terrain Chunks
   const chunkRes = 96
+  // Pebbles are smaller than the height error between the continuous hills and
+  // the rendered triangles. Interpolate the same diagonal as PlaneGeometry.
+  function getMeshHeight(x, z) {
+    const step = chunkSize / chunkRes
+    const u = x / step, v = z / step
+    const ix = Math.floor(u), iz = Math.floor(v)
+    const fx = u - ix, fz = v - iz
+    const x0 = ix * step, z0 = iz * step
+    const right = getH(x0 + step, z0), bottom = getH(x0, z0 + step)
+    if (fx + fz <= 1) return getH(x0, z0) * (1 - fx - fz) + right * fx + bottom * fz
+    return getH(x0 + step, z0 + step) * (fx + fz - 1) + right * (1 - fz) + bottom * (1 - fx)
+  }
   const chunks = new Map()
   const renderDistance = 2 // 5x5 chunks
 
@@ -336,20 +351,43 @@ export function createMarsSurface(renderer, options = {}) {
   })
   const rockMat = new THREE.MeshStandardMaterial({
     map: rockTextures[0], normalMap: rockTextures[1], roughnessMap: rockTextures[2],
-    color: 0x444447, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 1, vertexColors: true,
+    color: 0xa18d83, normalScale: new THREE.Vector2(0.85, 0.85), roughness: 1, vertexColors: true,
+    shadowSide: THREE.DoubleSide,
   })
 
-  for (const material of [terrainMaterial, rockMat]) {
-    material.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-        #ifdef USE_MAP
-          vec4 sampledDiffuseColor = texture2D(map, vMapUv);
-          float mineral = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor *= vec4(vec3(mineral), sampledDiffuseColor.a);
-        #endif
-      `)
-    }
-    material.customProgramCacheKey = () => 'mars-mineral-albedo'
+  rockMat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      float mineral = dot(texture2D(map, vMapUv).rgb, vec3(0.299, 0.587, 0.114));
+      diffuseColor.rgb *= 0.14 + mineral * 0.95;
+    `).replace('#include <roughnessmap_fragment>', `
+      float roughnessFactor = 0.76 + 0.24 * texture2D(roughnessMap, vRoughnessMapUv).g;
+    `)
+  }
+
+  terrainMaterial.onBeforeCompile = shader => {
+    // Integer repeats per chunk keep the rotated detail and dust patches seamless on rebasing.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      vec3 luma = vec3(0.299, 0.587, 0.114);
+      mat2 turn = mat2(0.8, 0.6, -0.6, 0.8);
+      vec2 drift = sin(6.2831853 * (turn * vMapUv / 16.0)) + 0.38 * sin(6.2831853 * vMapUv.yx / 4.0);
+      vec2 bedUv = vMapUv + drift * 0.36;
+      vec2 fineUv = turn * bedUv * 2.25;
+      float stone = dot(texture2D(map, bedUv).rgb, luma);
+      float grit = dot(texture2D(map, fineUv).rgb, luma);
+      float dust = smoothstep(0.09, 0.30, dot(textureLod(map, bedUv / 16.0, 6.0).rgb, luma));
+      float farField = smoothstep(18.0, 85.0, length(vViewPosition));
+      stone = mix(stone, 0.20, farField);
+      grit = mix(grit, 0.20, farField);
+      float bed = mix(0.075 + stone * 0.86, 0.22 + grit * 0.39, dust);
+      diffuseColor.rgb *= (bed + grit * 0.32) * mix(vec3(0.89, 0.78, 0.71), vec3(1.0, 1.1, 1.23), dust);
+    `).replace('#include <normal_fragment_maps>', `
+      vec2 rockSlope = texture2D(normalMap, bedUv).xy * 2.0 - 1.0;
+      vec2 grainSlope = (texture2D(normalMap, fineUv).xy * 2.0 - 1.0) * turn;
+      vec2 slope = mix(rockSlope, grainSlope * 0.42, dust);
+      normal = normalize(tbn * vec3(slope * normalScale * (1.0 - farField), 1.0));
+    `).replace('#include <roughnessmap_fragment>', `
+      float roughnessFactor = 0.88 + 0.12 * texture2D(roughnessMap, bedUv).g;
+    `)
   }
 
   // Dust Particles
@@ -603,7 +641,7 @@ export function createMarsSurface(renderer, options = {}) {
 
   let expedition = createMarsExpedition(scene, camera, getH, spawnX, spawnZ, collision, origin)
   vehicle = createMarsVehicle(expedition.rover, camera, collision, getLocalH, expedition.scanner)
-  let landscape = createMarsLandscape(scene, getH, spawnX, spawnZ, rockMat, collision, origin)
+  let landscape = createMarsLandscape(scene, getMeshHeight, spawnX, spawnZ, rockMat, collision, origin)
   const landerPos = expedition.baseTarget.clone()
   camera.position.set(landerPos.x + 10 - origin.x, getH(landerPos.x + 10, landerPos.z) + 1.7, landerPos.z - origin.z)
   let mission = createMarsMission(createMarsMissionDefinitions(expedition.signals, landerPos))
@@ -638,8 +676,17 @@ export function createMarsSurface(renderer, options = {}) {
     scanTone.oscillator.frequency.setTargetAtTime(320 + mission.state.progress * 700, ctx.currentTime, 0.08)
   }
   let elapsed = 0
-  const sun = new THREE.Mesh(new THREE.SphereGeometry(18, 32, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2, 0.8), fog: false, toneMapped: false }))
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(11, 32, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2, 0.95), fog: false, toneMapped: false }))
   scene.add(sun)
+
+  function updateSky() {
+    sky.position.copy(camera.position)
+    sun.position.copy(camera.position).addScaledVector(sunDirection, 1000)
+    sunLight.position.copy(camera.position).addScaledVector(sunDirection, 210)
+    sunLight.target.position.copy(camera.position)
+    sunLight.target.updateMatrixWorld()
+  }
+  updateSky()
 
   // Only translate the local frame. Global chunk keys, terrain samples and mission
   // anchors are unchanged, so rebasing never reloads terrain or restarts a mission.
@@ -661,9 +708,6 @@ export function createMarsSurface(renderer, options = {}) {
     particleGeo.attributes.position.needsUpdate = true
     _lastPartCamPos.x -= dx; _lastPartCamPos.z -= dz
     _groundCache.x = Infinity
-    for (const object of [sky, sun, sunLight, sunLight.target]) {
-      object.position.x -= dx; object.position.z -= dz
-    }
   }
 
   // Controls state
@@ -695,7 +739,6 @@ export function createMarsSurface(renderer, options = {}) {
     elapsed += delta
     expedition.update(elapsed, mission.state)
     landscape.update(elapsed)
-    sun.position.set(camera.position.x - 120, camera.position.y + 160, camera.position.z - 900)
     if (!wind.isPlaying) {
       wind.play()
     }
@@ -759,10 +802,7 @@ export function createMarsSurface(renderer, options = {}) {
     updateScanTone(mission.state.stage === 'scanning')
     updateChunks()
     updateParticles(delta)
-    sky.position.copy(camera.position)
-    sunLight.position.set(camera.position.x - 27, camera.position.y + 35, camera.position.z - 200)
-    sunLight.target.position.copy(camera.position)
-    sunLight.target.updateMatrixWorld()
+    updateSky()
   }
 
   function clearKeys() {
@@ -842,7 +882,7 @@ export function createMarsSurface(renderer, options = {}) {
       expedition = createMarsExpedition(scene, camera, getH, x, z, collision, origin);
       vehicle = createMarsVehicle(expedition.rover, camera, collision, getLocalH, expedition.scanner);
       landscape.dispose();
-      landscape = createMarsLandscape(scene, getH, x, z, rockMat, collision, origin);
+      landscape = createMarsLandscape(scene, getMeshHeight, x, z, rockMat, collision, origin);
       for (const chunk of chunks.values()) { chunk.userData.removeColliders?.forEach(remove => remove()); scene.remove(chunk); chunkMeshPool.push(chunk) }
       chunks.clear();
       lastCamX = Infinity; lastCamZ = Infinity;
@@ -858,11 +898,7 @@ export function createMarsSurface(renderer, options = {}) {
       }
       particleGeo.attributes.position.needsUpdate = true;
       _lastPartCamPos.set(Infinity, Infinity, Infinity);
-      sky.position.copy(camera.position);
-      sun.position.set(camera.position.x - 120, camera.position.y + 160, camera.position.z - 900);
-      sunLight.position.set(camera.position.x - 27, camera.position.y + 35, camera.position.z - 200);
-      sunLight.target.position.copy(camera.position);
-      sunLight.target.updateMatrixWorld();
+      updateSky();
       stopScanTone(); clearKeys();
       mission = createMarsMission(createMarsMissionDefinitions(expedition.signals, landerPos));
       // Clear path when teleporting to a new POI

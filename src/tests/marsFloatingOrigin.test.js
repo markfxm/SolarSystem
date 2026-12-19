@@ -85,6 +85,29 @@ const setGlobalPlayer = (surface, position) => {
 const near = (actual, expected, tolerance = 1e-7) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`)
 const horizontalDistance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 
+test('small gravel intersects the rendered hillside across a chunk boundary', t => {
+  const surface = surfaceFixture(t, 9000198, -9000160)
+  settle(surface)
+  surface.scene.updateMatrixWorld(true)
+  const gravel = surface.scene.getObjectByName('Gravel')
+  const terrain = chunks(surface)
+  const matrix = new THREE.Matrix4()
+  const ray = new THREE.Raycaster()
+  ray.ray.direction.set(0, -1, 0)
+  const sampledChunks = new Set()
+  for (let i = 0; i < gravel.count; i += 83) {
+    gravel.getMatrixAt(i, matrix)
+    matrix.premultiply(gravel.matrixWorld)
+    ray.ray.origin.setFromMatrixPosition(matrix)
+    ray.ray.origin.y += 1
+    const [hit] = ray.intersectObjects(terrain, false)
+    sampledChunks.add(hit.object)
+    const local = hit.point.applyMatrix4(matrix.invert())
+    assert.ok(local.length() < 0.5, 'terrain passes through the pebble interior')
+  }
+  assert.ok(sampledChunks.size > 1)
+})
+
 for (const sign of [-1, 1]) {
   test(`surface at ${sign * 9000000}m keeps local GPU data, global anchors and centimeter movement`, t => {
     const x = sign * 9000000 + 123.25, z = -sign * 9000000 - 79.5
