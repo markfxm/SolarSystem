@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { makeSurfaceTexture } from './MarsEnvironment.js'
+import { makeProbeArmorTexture, makeSurfaceTexture } from './MarsEnvironment.js'
 import { createMarsRover } from './MarsRover.js'
 
 // Modular expedition hardware. Resources are local to one landing site's lifetime.
@@ -142,12 +142,20 @@ export function createMarsExpedition(scene, camera, getHeight, x, z, collision, 
   strut(base, [-1.3, 7.2, -2.4], [-1.3, 13, -2.4], 0.065, materials.panel)
   strut(base, [-1.5, 9, -2.4], [-1.1, 9, -2.4], 0.04, materials.panel)
   glow(base, [-1.3, 13, -2.4], 0xff6c3b, 0.7, 0.7)
-  const dishPivot = group(base, [-1.3, 10.2, -2.4]); dishPivot.rotation.set(0.55, -0.45, 0)
-  const dishPoints = Array.from({ length: 14 }, (_, i) => { const r = i / 13 * 1.2; return new THREE.Vector2(r, r * r * 0.38) })
+  function surveyDish(parent, position, rotation, scale, finish) {
+    const pivot = group(parent, position)
+    pivot.rotation.set(...rotation); pivot.scale.setScalar(scale)
+    const bowl = geometry('survey-dish', () => {
+      const points = Array.from({ length: 14 }, (_, i) => { const r = i / 13 * 1.2; return new THREE.Vector2(r, r * r * 0.38) })
+      return new THREE.LatheGeometry(points, 40)
+    })
+    mesh(pivot, bowl, [0, 0, 0], finish)
+    for (const a of [0, 2.094, 4.189]) strut(pivot, [Math.cos(a) * 1.1, 0.5, Math.sin(a) * 1.1], [0, 1.3, 0], 0.025, materials.panel)
+    cylinder(pivot, 0.11, 0.3, [0, 1.3, 0], materials.dark)
+    return pivot
+  }
   const dishMaterial = materials.panel.clone(); dishMaterial.side = THREE.DoubleSide
-  mesh(dishPivot, new THREE.LatheGeometry(dishPoints, 40), [0, 0, 0], dishMaterial)
-  for (const a of [0, 2.094, 4.189]) strut(dishPivot, [Math.cos(a) * 1.1, 0.5, Math.sin(a) * 1.1], [0, 1.3, 0], 0.025, materials.panel)
-  cylinder(dishPivot, 0.11, 0.3, [0, 1.3, 0], materials.dark)
+  surveyDish(base, [-1.3, 10.2, -2.4], [0.55, -0.45, 0], 1, dishMaterial)
 
   solid(base, [8.4, 8, 10], [0, 4, 0])
   solid(base, [2.9, 2.5, 4.6], [0, 1.25, 7])
@@ -201,32 +209,84 @@ export function createMarsExpedition(scene, camera, getHeight, x, z, collision, 
     solid(crate, [1.1, 0.85, 0.95], [0, 0.425, 0])
   }
 
-  // Signal 01: a damaged deep-space probe exposing a suspended energy core.
+  // Signal 01: a stranded survey lander, still transmitting from its roof beacon.
   const signal = groundGroup(26, -112, 'Signal 01 / crashed survey probe')
-  const wreck = group(signal, [0, 1.2, 0]); wreck.rotation.set(0.22, -0.4, 0.32)
-  const hull = cylinder(wreck, 2.7, 2.3, [0, 1, 0], materials.dark, 1.7)
-  hull.name = 'Fractured probe housing'
-  for (let i = 0; i < 5; i++) {
-    const a = i / 5 * Math.PI * 2
-    const petal = panel(wreck, [1.1, 3.7, 0.2], [Math.cos(a) * 2.5, 2.5, Math.sin(a) * 2.5], materials.panel, 0.08)
-    petal.rotation.set(Math.sin(a) * 0.5, -a, Math.cos(a) * -0.5)
-    strut(wreck, [Math.cos(a), 0, Math.sin(a)], [Math.cos(a) * 4, -0.6, Math.sin(a) * 4], 0.13, materials.shell)
+  const wreck = group(signal, [0, 0.28, 0])
+  wreck.rotation.set(0.05, -0.17, -0.15)
+  wreck.updateMatrix()
+  function armorSection(bottom, top, height, y, material) {
+    const shape = new THREE.CylinderGeometry(top, bottom, height, 8, 1, false, -Math.PI / 8)
+    const section = mesh(wreck, shape, [0, y, 0], material)
+    section.scale.set(1.22, 1, 0.91)
   }
-  const core = mesh(signal, new THREE.IcosahedronGeometry(1.05, 3), [0, 5.8, 0], materials.blue)
-  const orbit = ring(signal, 2.6, 0.075, [0, 5.8, 0], materials.blue); orbit.rotation.x = 1.2
-  const outer = ring(signal, 3.1, 0.035, [0, 5.8, 0], materials.blue); outer.rotation.y = 0.8
-  glow(signal, [0, 5.8, 0], 0x4cbfff, 20, 0.75)
-  const energyLight = new THREE.PointLight(0x42bfff, 170, 24, 2); energyLight.position.y = 5; signal.add(energyLight)
-  const beamMaterial = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 } },
-    vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader: 'varying vec2 vUv; uniform float time; void main(){float fade=pow(1.0-vUv.y,2.0); gl_FragColor=vec4(0.16,0.65,1.0,fade*(0.13+0.04*sin(time*1.4)));}',
-    transparent: true, depthWrite: false, blending: THREE.NormalBlending, side: THREE.DoubleSide,
-  })
-  mesh(signal, new THREE.CylinderGeometry(0.15, 1.4, 58, 32, 1, true), [0, 34, 0], beamMaterial).castShadow = false
-  label(wreck, 'KEPLER', 'DEEP SPACE / 07', [0, 1.7, 2.4], 2)
+  const paint = new THREE.MeshStandardMaterial({ map: makeProbeArmorTexture(metalMap), roughness: 0.84, metalness: 0.13, flatShading: true })
+  const insulation = new THREE.MeshStandardMaterial({ color: 0xc3924d, map: metalMap, roughness: 0.64, metalness: 0.48 })
+  armorSection(1.21, 1.43, 0.11, 0.145, materials.dark)
+  armorSection(1.43, 1.57, 0.13, 0.265, insulation)
+  armorSection(1.57, 1.59, 0.04, 0.35, materials.panel)
+  armorSection(1.58, 1.13, 1.08, 0.91, paint)
+  armorSection(1.14, 1.04, 0.11, 1.505, materials.panel)
+  for (const [side, depth] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+    const damaged = side === 1 && depth === 1
+    const fx = side * (damaged ? 1.87 : 2.12), fz = depth * 1.28
+    const fy = getHeight(signal.position.x + fx, signal.position.z + fz) - signal.position.y + (damaged ? -0.05 : 0.06)
+    const joint = new THREE.Vector3(side * 1.38, 0.53, depth * 0.64).applyMatrix4(wreck.matrix)
+    const knee = [side * 1.76, damaged ? 0.19 : joint.y * 0.61, depth * 0.98]
+    strut(signal, joint.toArray(), knee, 0.12, materials.panel)
+    const ankle = [fx, fy + 0.06, fz]
+    strut(signal, knee, ankle, 0.062, materials.shell)
+    const bearing = cylinder(signal, 0.135, 0.23, knee, materials.orange)
+    bearing.rotation.x = Math.PI / 2
+    const brace = new THREE.Vector3(side * 0.85, 0.30, depth * 0.9).applyMatrix4(wreck.matrix)
+    strut(signal, brace.toArray(), ankle, 0.044, materials.panel)
+    cylinder(signal, 0.27, 0.075, [fx, fy, fz], materials.dark, 0.19)
+    cylinder(signal, 0.13, 0.105, ankle, insulation)
+  }
 
-  solid(signal, [8, 7, 8], [0, 3.5, 0])
+  // The same expedition dish hardware, on a sheared, smaller mount.
+  const mount = [-0.58, 1.91, -0.16]
+  strut(wreck, [-0.42, 1.55, -0.16], mount, 0.13, materials.dark)
+  const ivory = new THREE.MeshStandardMaterial({ color: 0xf1e5ca, map: metalMap, roughness: 0.85, metalness: 0.08, side: THREE.DoubleSide })
+  const dish = surveyDish(wreck, mount, [0.91, -0.38, 0.32], 0.69, ivory)
+  for (const radius of [0.74, 1.19]) {
+    ring(dish, radius, radius > 1 ? 0.026 : 0.009, [0, radius * radius * 0.38, 0], materials.panel).rotation.x = Math.PI / 2
+  }
+  cable(wreck, [[-0.58, 1.86, -0.16], [-0.89, 1.61, 0.10], [-0.64, 1.55, 0.39]], 0.032)
+
+  // Forward optics on an insulated instrument box, canted with the lander deck.
+  const optics = group(wreck, [-0.48, 1.62, 0.62])
+  panel(optics, [0.70, 0.31, 0.46], [0, 0.06, 0], insulation, 0.055)
+  panel(optics, [0.65, 0.25, 0.04], [0, 0.06, 0.235], materials.dark, 0.02)
+  for (const [x, radius] of [[-0.14, 0.105], [0.13, 0.067]]) {
+    cylinder(optics, radius, 0.07, [x, 0.06, 0.27], materials.panel).rotation.x = Math.PI / 2
+    cylinder(optics, radius * 0.74, 0.015, [x, 0.06, 0.306], materials.glass).rotation.x = Math.PI / 2
+  }
+  panel(optics, [0.76, 0.035, 0.52], [0, 0.23, 0.04], materials.shell, 0.012)
+
+  const wing = group(wreck, [1.37, 0.96, 0.70])
+  wing.rotation.set(-0.55, 0.84, -0.26, 'YXZ')
+  cable(wreck, [[0.87, 1.47, 0.4], [1.21, 1.60, 0.61], [1.37, 1.24, 0.58]], 0.033)
+  panel(wing, [1.12, 1.38, 0.08], [0, 0, 0], materials.panel, 0.036)
+  const crackedCells = new THREE.MeshStandardMaterial({ map: makeSurfaceTexture('crackedSolar'), roughness: 0.58, metalness: 0.12 })
+  mesh(wing, new THREE.PlaneGeometry(1.04, 1.29), [0, 0, 0.043], crackedCells)
+  const hinge = cylinder(wing, 0.082, 0.64, [0, 0.68, -0.01], materials.dark)
+  hinge.rotation.z = Math.PI / 2
+  for (const h of [-0.64, 0, 0.64]) panel(wing, [1.09, 0.022, 0.025], [0, h, 0.052], materials.panel, 0.006)
+
+  const lamp = group(wreck, [0.12, 1.56, 0.10])
+  cylinder(lamp, 0.22, 0.12, [0, 0.06, 0], materials.dark)
+  const lens = new THREE.MeshStandardMaterial({ color: 0x72c5cb, emissive: 0x36daff, roughness: 0.26, metalness: 0.08 })
+  cylinder(lamp, 0.153, 0.32, [0, 0.28, 0], lens)
+  for (let i = 0; i < 4; i++) {
+    const angle = Math.PI * i / 2 + Math.PI / 4
+    cylinder(lamp, 0.016, 0.34, [0.155 * Math.cos(angle), 0.28, 0.155 * Math.sin(angle)], materials.panel)
+  }
+  cylinder(lamp, 0.18, 0.06, [0, 0.46, 0], materials.panel)
+  strut(lamp, [0, 0.48, 0], [0.045, 1.07, 0], 0.018, materials.dark)
+  const halo = glow(lamp, [0, 0.28, 0], 0x52dbff, 1.75)
+  const spill = new THREE.PointLight(0x45dcff, 1, 3)
+  spill.position.copy(halo.position); lamp.add(spill)
+  solid(wreck, [3.65, 1.55, 2.65], [0, 0.78, 0])
 
   // Beveled handheld instrument: rubber bumpers, recessed glass, screws and controls.
   const scanner = group(camera, [0.43, -0.3, -0.85])
@@ -269,10 +329,17 @@ export function createMarsExpedition(scene, camera, getHeight, x, z, collision, 
   let scannerStatus = ''
   const signals = [
     { id: 'signal01', position: globalPosition(signal), object: signal,
-      scanEffect(pulse) { core.scale.setScalar(1 + pulse * 0.08); energyLight.intensity = 170 + pulse * 80 } },
+      scanEffect(time, active) {
+        const phase = time % 2.5
+        const idle = Math.max(0, 1 - Math.min(Math.abs(phase - 0.14), Math.abs(phase - 0.48)) / 0.14)
+        const strength = active ? 0.72 + 0.28 * Math.sin(time * 18) : idle
+        lens.emissiveIntensity = 0.55 + 3.2 * strength
+        halo.material.opacity = 0.18 + 0.76 * strength
+        spill.intensity = 0.25 + 6 * strength
+      } },
     { id: 'signal02', position: globalPosition(signal02), object: signal02,
       unlock() { solid(signal02, [1.4, 4.2, 1.4], [0, 2.1, 0]) },
-      scanEffect(pulse) { beacon.scale.setScalar(1 + pulse * 0.2) } },
+      scanEffect(time, active) { beacon.scale.setScalar(active ? 1 + Math.sin(time * 18) * 0.2 : 1) } },
   ]
   return {
     rover, scanner,
@@ -303,15 +370,10 @@ export function createMarsExpedition(scene, camera, getHeight, x, z, collision, 
           if (unlocked && !target.object.visible) target.unlock?.()
           target.object.visible = unlocked
         }
-        const pulse = scanning && mission.activeTarget?.id === target.id ? Math.sin(time * 18) : 0
-        target.scanEffect(pulse)
+        const active = scanning && mission.activeTarget?.id === target.id
+        target.scanEffect(time, active)
       }
       beacon.rotation.y = time * 0.5
-      core.position.y = 5.8 + Math.sin(time * 1.3) * 0.22
-      core.rotation.y = time * 0.3
-      orbit.rotation.z = time * 0.18
-      outer.rotation.x = time * -0.12
-      beamMaterial.uniforms.time.value = time
       scanner.position.y = -0.3 + Math.sin(time * 1.4) * 0.003
     },
     dispose() {

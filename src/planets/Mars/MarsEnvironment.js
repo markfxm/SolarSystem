@@ -9,6 +9,55 @@ export function marsRandom(seed = 71) {
   }
 }
 
+// The cylinder unwraps once around the eight armor plates, starting at the front plate.
+export function makeProbeArmorTexture(metalMap) {
+  const canvas = document.createElement('canvas')
+  const plate = 256
+  canvas.width = plate * 8
+  canvas.height = plate
+  const ctx = canvas.getContext('2d')
+  const random = marsRandom(107)
+  for (let side = 0; side < 8; side++) {
+    const left = side * plate
+    ctx.drawImage(metalMap.image, left, 0, plate, plate)
+    ctx.fillStyle = 'rgba(255,249,230,.62)'
+    ctx.fillRect(left, 0, plate, plate)
+    ctx.strokeStyle = '#80796c'
+    ctx.lineWidth = 2
+    ctx.strokeRect(left + 4, 5, 248, 246)
+    ctx.fillStyle = '#585950'
+    for (const x of [13, 243]) for (const y of [14, 242]) ctx.fillRect(left + x - 2, y - 2, 4, 4)
+    // Recessed radiator louvers on the equipment bays flanking the ID plate.
+    if (side % 2 === 1) {
+      ctx.fillStyle = '#756e60'; ctx.fillRect(left + 38, 50, 177, 95)
+      ctx.fillStyle = '#3e4240'; ctx.fillRect(left + 44, 56, 165, 83)
+      for (let row = 0; row < 7; row++) {
+        ctx.fillStyle = '#a29e8b'; ctx.fillRect(left + 48, 60 + row * 11, 157, 3)
+      }
+    }
+    ctx.fillStyle = '#9d582e'; ctx.fillRect(left + 15, 19, 41, 8)
+    ctx.fillStyle = '#484e4e'; ctx.fillRect(left + 60, 19, 18, 8)
+    if (side === 0 || side === 4) {
+      ctx.fillStyle = '#383c38'
+      ctx.font = 'bold 44px sans-serif'
+      ctx.fillText('KEPLER', left + 23, 122)
+      ctx.font = '15px monospace'
+      ctx.fillText('07  /  DEEP SPACE', left + 26, 147)
+      ctx.fillStyle = '#676357'; ctx.fillRect(left + 26, 157, 163, 2)
+    }
+    // Impact scoring and dust accumulate along the skirt.
+    for (let i = 0; i < 100; i++) {
+      const x = random() * 225, y = 256 - random() ** 2 * 105
+      ctx.strokeStyle = i % 4 ? 'rgba(124,79,47,.28)' : 'rgba(69,62,53,.58)'
+      ctx.lineWidth = 0.7 + random() * 2
+      ctx.beginPath(); ctx.moveTo(left + x, y); ctx.lineTo(left + x + random() * 14, y - random() * 8); ctx.stroke()
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  return map
+}
+
 export function createRockGeometry(detail = 2, seed = 1) {
   const geometry = new THREE.IcosahedronGeometry(1, detail)
   const position = geometry.attributes.position
@@ -71,7 +120,7 @@ export function makeSurfaceTexture(kind) {
     ctx.stroke()
     ctx.font = '19px monospace'; ctx.fillText('SIGNAL --', 25, 458)
     ctx.fillStyle = '#ffb658'; ctx.fillRect(25, 481, 170, 5)
-  } else if (kind === 'solar') {
+  } else if (kind === 'solar' || kind === 'crackedSolar') {
     ctx.fillStyle = '#10283e'; ctx.fillRect(0, 0, size, size)
     for (let x = 0; x < 4; x++) for (let y = 0; y < 6; y++) {
       ctx.fillStyle = `rgb(${12 + x * 2}, ${33 + y * 2}, ${57 + x * 3})`
@@ -81,6 +130,17 @@ export function makeSurfaceTexture(kind) {
         ctx.beginPath(); ctx.moveTo(x * 64 + 5, y * 42 + 5 + line * 2.6); ctx.lineTo(x * 64 + 59, y * 42 + 5 + line * 2.6); ctx.stroke()
       }
       ctx.fillStyle = '#a1a8a7'; ctx.fillRect(x * 64 + 19, y * 42 + 3, 1, 36); ctx.fillRect(x * 64 + 43, y * 42 + 3, 1, 36)
+    }
+    if (kind === 'crackedSolar') {
+      ctx.fillStyle = 'rgba(117,147,178,.24)'
+      ctx.fillRect(0, 0, size, size)
+      ctx.strokeStyle = '#9ba7a5'; ctx.lineWidth = 1.6
+      for (const [bendX, bendY, endX, endY] of [
+        [178, 175, 131, 168], [211, 163, 204, 118], [228, 184, 256, 155],
+        [234, 210, 256, 223], [199, 222, 183, 256], [166, 209, 151, 223],
+      ]) {
+        ctx.beginPath(); ctx.moveTo(208, 193); ctx.lineTo(bendX, bendY); ctx.lineTo(endX, endY); ctx.stroke()
+      }
     }
   } else {
     ctx.fillStyle = '#b9b2a5'; ctx.fillRect(0, 0, size, size)
